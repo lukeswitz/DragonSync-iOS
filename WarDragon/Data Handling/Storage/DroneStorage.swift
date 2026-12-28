@@ -212,7 +212,7 @@ struct SignatureData: Codable, Hashable {
     }
     
     init?(timestamp: TimeInterval, rssi: Double, speed: Double, height: Double, mac: String?) {
-        guard rssi != 0 else { return nil } // Skip invalid data - TODO decide how lean to be here for the elusive ones
+        guard rssi != 0 else { return nil } // Zero means the receiver reported no signal reading
         self.timestamp = timestamp
         self.rssi = rssi
         self.speed = speed

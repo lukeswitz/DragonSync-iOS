@@ -9,10 +9,7 @@ import Foundation
 import CoreLocation
 import SwiftUI
 import SwiftData
-
-extension Notification.Name {
-    static let statusThresholdExceeded = Notification.Name("statusThresholdExceeded")
-}
+import UserNotifications
 
 @MainActor
 class StatusViewModel: ObservableObject {
@@ -285,11 +282,6 @@ class StatusViewModel: ObservableObject {
         
         lastStatusMessageReceived = Date()
         
-        // TODO: Send to TAK if enabled (uncomment when TAKMessageSender.swift is added to project)
-        // Task {
-        //     await TAKMessageSender.shared.sendSystemStatus(processedMessage, enrollmentManager: TAKEnrollmentManager())
-        // }
-        
         // Start location updates if needed (we're actually receiving messages)
         if Settings.shared.useUserLocationForStatus {
             locationManager.startLocationUpdates()
@@ -304,8 +296,8 @@ class StatusViewModel: ObservableObject {
             statusMessages.removeFirst(statusMessages.count - 100)
         }
         
-        // Check thresholds after adding new message
-        checkSystemThresholds()
+        checkSystemThresholds(processedMessage)
+        sendRegularStatusIfDue(processedMessage)
     }
     
     /// Reset the timer that stops location updates when idle
@@ -316,10 +308,6 @@ class StatusViewModel: ObservableObject {
                 self?.stopLocationUpdatesIfNeeded()
             }
         }
-    }
-    
-    func updateExistingStatusMessage(_ message: StatusMessage) {
-        addStatusMessage(message)
     }
     
     private func processStatusMessage(_ message: StatusMessage) -> StatusMessage {
@@ -346,59 +334,88 @@ class StatusViewModel: ObservableObject {
         return isESP32 || hasNoGPS
     }
     
-    func checkSystemThresholds() {
-        // Check system thresholds and send notifications if needed
-        guard let latestMessage = statusMessages.last else { return }
-        guard Settings.shared.notificationsEnabled else { return }
-        
-        let cpuThreshold = Settings.shared.cpuWarningThreshold
-        let memoryThreshold = Settings.shared.memoryWarningThreshold
-        let tempThreshold = Settings.shared.tempWarningThreshold
-        
-        // Check CPU
-        if latestMessage.systemStats.cpuUsage > cpuThreshold {
-            sendNotification(
-                title: "High CPU Usage",
-                body: "CPU usage is at \(Int(latestMessage.systemStats.cpuUsage))%"
-            )
+    private func checkSystemThresholds(_ message: StatusMessage) {
+        let settings = Settings.shared
+        guard settings.systemWarningsEnabled else { return }
+
+        let stats = message.systemStats
+        let memoryLimit = settings.memoryWarningThreshold * 100
+
+        if stats.cpuUsage > settings.cpuWarningThreshold {
+            sendThresholdAlert(.cpuAlert, "High CPU Usage", "CPU usage is at \(Int(safe: stats.cpuUsage))%", from: message)
         }
-        
-        // Check Memory (memoryWarningThreshold is 0-1.0, memory.percent is 0-100)
-        if latestMessage.systemStats.memory.percent > (memoryThreshold * 100) {
-            sendNotification(
-                title: "High Memory Usage",
-                body: "Memory usage is at \(Int(latestMessage.systemStats.memory.percent))%"
-            )
+        if stats.memory.percent > memoryLimit {
+            sendThresholdAlert(.memoryAlert, "High Memory Usage", "Memory usage is at \(Int(safe: stats.memory.percent))%", from: message)
         }
-        
-        // Check Temperature
-        if latestMessage.systemStats.temperature > tempThreshold {
-            sendNotification(
-                title: "High Temperature",
-                body: "System temperature is at \(Int(latestMessage.systemStats.temperature))°C"
-            )
+        if stats.temperature > settings.tempWarningThreshold {
+            sendThresholdAlert(.temperatureAlert, "High Temperature", "System temperature is at \(Int(safe: stats.temperature))°C", from: message)
+        }
+        if message.antStats.plutoTemp > settings.plutoTempThreshold {
+            sendThresholdAlert(.temperatureAlert, "High Pluto Temperature", "Pluto temperature is at \(Int(safe: message.antStats.plutoTemp))°C", from: message)
+        }
+        if message.antStats.zynqTemp > settings.zynqTempThreshold {
+            sendThresholdAlert(.temperatureAlert, "High Zynq Temperature", "Zynq temperature is at \(Int(safe: message.antStats.zynqTemp))°C", from: message)
         }
     }
-    
-    private func sendNotification(title: String, body: String) {
-        // Rate limit notifications - only send once every 5 minutes per type
-        let key = title
+
+    /// Sends each kind of alert at most once every 5 minutes per device
+    private func sendThresholdAlert(_ event: WebhookEvent, _ title: String, _ body: String, from message: StatusMessage) {
+        let settings = Settings.shared
+        let notify = settings.notificationsEnabled && settings.statusNotificationsEnabled
+            && settings.statusNotificationInterval != .never
+            && (settings.statusNotificationThresholds || settings.statusNotificationInterval == .thresholdOnly)
+        guard notify || settings.webhooksEnabled else { return }
+
+        let key = "\(message.serialNumber)-\(title)"
         let now = Date()
-        
-        if let lastSent = lastNotificationSent[key],
-           now.timeIntervalSince(lastSent) < 300 {
-            return
-        }
-        
+        lastNotificationSent = lastNotificationSent.filter { now.timeIntervalSince($0.value) < 300 }
+        guard lastNotificationSent[key] == nil else { return }
         lastNotificationSent[key] = now
-        
-        NotificationCenter.default.post(
-            name: .statusThresholdExceeded,
-            object: nil,
-            userInfo: ["title": title, "body": body]
-        )
+
+        if notify { deliver(title, body, identifier: key) }
+        sendStatusWebhook(event, title, body, from: message)
     }
-    
+
+    private func sendRegularStatusIfDue(_ message: StatusMessage) {
+        let settings = Settings.shared
+        guard settings.shouldSendStatusNotification(),
+              settings.notificationsEnabled || settings.webhooksEnabled else { return }
+        settings.lastStatusNotificationTime = Date()
+
+        let stats = message.systemStats
+        let title = "System Status"
+        let body = "CPU: \(Int(safe: stats.cpuUsage))%, Memory: \(Int(safe: stats.memory.percent))%, Temp: \(Int(safe: stats.temperature))°C"
+        if settings.notificationsEnabled { deliver(title, body, identifier: "status-\(message.serialNumber)") }
+        sendStatusWebhook(.systemAlert, title, body, from: message)
+    }
+
+    private func deliver(_ title: String, _ body: String, identifier: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { error in
+            if let error {
+                print("Status notification failed: \(error)")
+            } else {
+                print("Status notification sent: \(title)")
+            }
+        }
+    }
+
+    private func sendStatusWebhook(_ event: WebhookEvent, _ title: String, _ body: String, from message: StatusMessage) {
+        func finite(_ value: Double) -> Double { value.isFinite ? value : 0 }
+        WebhookManager.shared.sendWebhook(event: event, data: [
+            "title": title,
+            "message": body,
+            "serial_number": message.serialNumber,
+            "cpu_usage": finite(message.systemStats.cpuUsage),
+            "memory_usage": finite(message.systemStats.memory.percent),
+            "temperature": finite(message.systemStats.temperature),
+            "timestamp": ISO8601DateFormatter().string(from: Date())
+        ])
+    }
+
     private var lastNotificationSent: [String: Date] = [:]
 }
 

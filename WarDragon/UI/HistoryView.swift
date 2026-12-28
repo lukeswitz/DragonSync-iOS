@@ -894,8 +894,8 @@ struct StoredEncountersView: View {
                     // Encounters section
                     encounterStats
                     
-                    //                  metadataSection // TODO metadata section
-                    
+                    metadataSection
+
                     if !encounter.macAddresses.isEmpty && encounter.macAddresses.count > 1 {
                         macSection
                     }
@@ -1722,6 +1722,59 @@ struct StoredEncountersView: View {
             }
         }
         
+        private var metadataRows: [(title: String, value: String)] {
+            let metadata = encounter.metadata
+
+            func text(_ keys: String...) -> String? {
+                keys.compactMap { metadata[$0] }.first { !$0.isEmpty }
+            }
+
+            func position(_ latitude: String, _ longitude: String) -> String? {
+                guard let lat = text(latitude).flatMap(Double.init),
+                      let lon = text(longitude).flatMap(Double.init),
+                      lat != 0 || lon != 0 else { return nil }
+                return String(format: "%.6f, %.6f", lat, lon)
+            }
+
+            let rows: [(String, String?)] = [
+                ("First Seen", formatDateTime(encounter.firstSeen)),
+                ("Last Seen", formatDateTime(encounter.lastSeen)),
+                ("ID Type", text("idType", "id_type")),
+                ("CAA ID", text("caaRegistration", "caa_registration")),
+                ("Manufacturer", text("manufacturer")),
+                ("MAC", text("mac")),
+                ("Frequency", text("fpvFrequency", "frequency").map { "\($0) MHz" }),
+                ("Source", text("fpvSource", "detection_source")),
+                ("Operator", position("pilotLat", "pilotLon")),
+                ("Home", position("homeLat", "homeLon"))
+            ]
+            return rows.compactMap { title, value in value.map { (title, $0) } }
+        }
+
+        private var metadataSection: some View {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("DETAILS")
+                    .font(.appHeadline)
+                    .frame(maxWidth: .infinity, alignment: .center)
+
+                ForEach(metadataRows, id: \.title) { row in
+                    HStack(alignment: .top) {
+                        Text(row.title)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Text(row.value)
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                    .font(.appCaption)
+                }
+            }
+            .padding()
+            .background(Color(UIColor.secondarySystemBackground))
+            .cornerRadius(12)
+        }
+
         private var macSection: some View {
             VStack(alignment: .leading, spacing: 8) {
                 macSectionTitle

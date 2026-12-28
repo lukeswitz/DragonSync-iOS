@@ -89,14 +89,6 @@ public final class DroneSignatureGenerator {
         let distance: Double
     }
     
-    struct ProximityWarning {
-        let droneId: String
-        let rssi: Int
-        let distance: Double
-        let timestamp: Date
-        let isApproaching: Bool
-    }
-    
     private var monitorLocation: CLLocation?
     
     public func updateMonitorLocation(_ location: CLLocation) {
@@ -223,35 +215,18 @@ public final class DroneSignatureGenerator {
         return matchStrength
     }
     
-    // TODO implement this (drone is approaching)
-    nonisolated func checkProximity(_ signature: DroneSignature, enableProximityWarnings: Bool, proximityThreshold: Int) -> ProximityWarning? {
-        guard let rssi = signature.transmissionInfo.signalStrength,
-              enableProximityWarnings,
-              rssi > Double(proximityThreshold) else {
-            return nil
-        }
-        
-        // Calculate if drone is approaching based on RSSI trend
-        let isApproaching = checkRSSITrend(signature.primaryId.id, rssi: rssi)
-        
-        return ProximityWarning(
-            droneId: signature.primaryId.id,
-            rssi: Int(safe: rssi),
-            distance: calculateDistance(rssi),
-            timestamp: Date(),
-            isApproaching: isApproaching
-        )
-    }
-    
-    private func checkRSSITrend(_ droneId: String, rssi: Double) -> Bool {
-        // Get previous readings and determine if signal is getting stronger
-        let readings = previousRSSIReadings[droneId] ?? []
-        guard !readings.isEmpty else {
-            return false
-        }
-        
-        let averagePrevious = readings.reduce(0.0, +) / Double(readings.count)
-        return rssi > averagePrevious
+    /// True when the signal is above the threshold and the newest readings
+    /// average at least 3 dB stronger than the oldest of the last ten
+    @MainActor
+    func isApproaching(_ droneId: String, rssi: Double, threshold: Int) -> Bool {
+        if previousRSSIReadings.count > 500 { previousRSSIReadings.removeAll() }
+        let readings = Array(((previousRSSIReadings[droneId] ?? []) + [rssi]).suffix(10))
+        previousRSSIReadings[droneId] = readings
+        guard rssi > Double(threshold), readings.count >= 6 else { return false }
+
+        let oldest = readings.prefix(3).reduce(0, +) / 3
+        let newest = readings.suffix(3).reduce(0, +) / 3
+        return newest - oldest >= 3
     }
     
     public func calculateDistance(_ rssi: Double) -> Double {

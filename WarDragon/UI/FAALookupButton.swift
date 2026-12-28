@@ -16,7 +16,8 @@ struct FAALookupButton: View {
     @State private var showingError = false
     @State private var faaData: [String: Any]?
     @State private var isLoading = false
-    
+    @State private var sheetHeight: CGFloat = 350
+
     var body: some View {
         Group {
             if let mac = mac, let remoteId = remoteId {
@@ -77,9 +78,11 @@ struct FAALookupButton: View {
                         FAAInfoView(faaData: data)
                             .padding(.horizontal)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
                 }
                 .background(Color.clear)
-                .presentationDetents([.height(350)]) // TODO dont hardcode this
+                .presentationDetents([.height(sheetHeight)])
                 .presentationBackground(.clear)
                 .presentationDragIndicator(.visible)
             }

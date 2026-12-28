@@ -70,6 +70,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
     public var macProcessing: [String: Bool] = [:]
     private var lastNotificationTime: Date?
     private var lastAircraftAlertTime = Date.distantPast
+    private var proximityWarningTimes: [String: Date] = [:]
     private var aircraftAlertTimes: [String: Date] = [:]
     private var aircraftNotificationTimes: [String: Date] = [:]
     private let aircraftAlertSpacing: TimeInterval = 10
@@ -800,14 +801,6 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
             name: UIApplication.willTerminateNotification,
             object: nil
         )
-        // Also add observer for refreshing connections
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(refreshConnections),
-            name: Notification.Name("RefreshNetworkConnections"),
-            object: nil
-        )
-        
         // Add observer for drone info updates
         NotificationCenter.default.addObserver(
             self,
@@ -992,14 +985,6 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         print("App termination cleanup completed")
     }
     
-    @objc private func refreshConnections() {
-        // Only refresh if we're actively listening
-        if isListeningCot && !isReconnecting {
-            // Briefly reconnect to keep connections alive
-            performBackgroundRefresh()
-        }
-    }
-    
     @objc private func handleDroneInfoUpdate(_ notification: Notification) {
         guard let userInfo = notification.userInfo,
               let droneId = userInfo["droneId"] as? String else {
@@ -1020,38 +1005,6 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
                     print("Updated drone info in parsedMessages: \(droneId) - Name: '\(customName)', Trust: \(trustStatus.rawValue)")
                     
                     self.parsedMessages[index] = updatedMessage
-                }
-            }
-        }
-    }
-    
-    private func performBackgroundRefresh() {
-        // Quick reconnect to refresh connections
-        if isListeningCot && !isReconnecting {
-            isReconnecting = true
-            
-            // Brief reconnection to keep connections active
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                guard let self = self else { return }
-                
-                // Update cached settings on main thread
-                Task { @MainActor in
-                    self.updateCachedSettings()
-                    
-                    switch self.cachedConnectionMode {
-                    case .multicast:
-                        self.tearDownMulticastGroup()
-                        self.startMulticastListening()
-                    case .zmq:
-                        self.zmqHandler?.disconnect()
-                        self.zmqHandler = nil
-                        self.startZMQListening()
-                    }
-                    
-                    // Reset reconnecting flag
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                        self?.isReconnecting = false
-                    }
                 }
             }
         }
@@ -1312,14 +1265,6 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
     private func proceedWithStartListening() {
         isListeningCot = true
         
-        // Setup background processing notification observer
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(checkConnections),
-            name: Notification.Name("RefreshNetworkConnections"),
-            object: nil
-        )
-        
         // Update cached settings before starting
         Task { @MainActor in
             self.updateCachedSettings()
@@ -1533,12 +1478,6 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
                 if let data = message.data(using: .utf8) {
                     // Parse status JSON directly and send to StatusViewModel
                     self?.processStatusJSON(data)
-                    
-                    // Auto-broadcast system status to TAK and MQTT (matches Python DragonSync behavior)
-                    Task { @MainActor in
-                        self?.publishSystemStatusToTAK()
-                        self?.publishSystemStatusToMQTT()
-                    }
                 }
             }
         )
@@ -2350,7 +2289,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
             if message.contains("<remarks>CPU Usage:"),
                let statusMessage = parser.statusMessage {
                 // Status message path
-                self.updateStatusMessage(statusMessage)
+                self.receiveStatus(statusMessage)
             } else if let cotMessage = parser.cotMessage {
                 // Drone message path
                 await self.updateMessage(cotMessage)
@@ -2386,10 +2325,12 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         }
     }
 
-    private func updateStatusMessage(_ message: StatusViewModel.StatusMessage) {
-        DispatchQueue.main.async {
-            self.statusViewModel.updateExistingStatusMessage(message)
-        }
+    /// Shows a device status and broadcasts it to TAK and MQTT, for every connection mode
+    @MainActor
+    private func receiveStatus(_ message: StatusViewModel.StatusMessage) {
+        statusViewModel.addStatusMessage(message)
+        publishSystemStatusToTAK()
+        publishSystemStatusToMQTT()
     }
     
     /// Process status JSON directly (from ZMQ status port)
@@ -2540,7 +2481,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         
         // Send to StatusViewModel on main thread
         Task { @MainActor in
-            self.statusViewModel.addStatusMessage(statusMessage)
+            self.receiveStatus(statusMessage)
             print("Status message processed successfully and sent to StatusViewModel")
             print("   Serial: \(serialNumber), CPU: \(String(format: "%.1f", cpuUsage))%, Uptime: \(Int(uptime))s")
         }
@@ -3238,6 +3179,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
                 messageToProcess.trustStatus = storedEncounter.trustStatus
             }
             
+            self.warnIfApproaching(messageToProcess)
             self.applyStoredDataAndUpdate(messageToProcess, signature)
         }
     }
@@ -3444,11 +3386,37 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         }
     }
     
-    private func sendStatusNotification(for message: StatusViewModel.StatusMessage) {
-        Task { @MainActor in
-            guard Settings.shared.notificationsEnabled else { return }
-            // Don't send here - let StatusViewModel handle it through checkSystemThresholds
-            self.statusViewModel.checkSystemThresholds()
+    /// Warns once per drone every 10 minutes when it is near and getting closer
+    @MainActor
+    private func warnIfApproaching(_ message: CoTMessage) {
+        let settings = Settings.shared
+        guard settings.enableProximityWarnings, !message.isFPVDetection,
+              let rssi = message.rssi, rssi < 0,
+              signatureGenerator.isApproaching(message.uid, rssi: Double(rssi), threshold: settings.proximityThreshold),
+              settings.notificationsEnabled || settings.webhooksEnabled else { return }
+
+        let now = Date()
+        proximityWarningTimes = proximityWarningTimes.filter { now.timeIntervalSince($0.value) < 600 }
+        guard proximityWarningTimes[message.uid] == nil else { return }
+        proximityWarningTimes[message.uid] = now
+
+        if settings.webhooksEnabled {
+            sendWebhookNotification(for: message, event: .proximityWarning)
+        }
+        guard settings.notificationsEnabled else { return }
+
+        let content = UNMutableNotificationContent()
+        content.title = "Drone Approaching"
+        content.body = "ID: \(message.id)\nRSSI: \(rssi)dBm and rising"
+        content.sound = .default
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "approaching-\(message.uid)", content: content, trigger: nil)
+        ) { error in
+            if let error {
+                print("Approaching notification failed: \(error)")
+            } else {
+                print("Approaching notification sent for \(message.uid)")
+            }
         }
     }
     
@@ -3466,12 +3434,6 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         
         backgroundMaintenanceTimer?.invalidate()
         backgroundMaintenanceTimer = nil
-        
-        NotificationCenter.default.removeObserver(
-            self,
-            name: Notification.Name("RefreshNetworkConnections"),
-            object: nil
-        )
         
         stopPathMonitoring()
         tearDownMulticastGroup()
@@ -3517,23 +3479,6 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
             }
             
             zmqHandler?.connectIfNeeded()
-        }
-    }
-    
-    @objc private func checkConnections() {
-        // Only check if we're supposed to be listening
-        guard isListeningCot else { return }
-        
-        Task { @MainActor in
-            updateCachedSettings()
-            if cachedConnectionMode == .zmq {
-                verifyZMQSubscription()
-            } else if cachedConnectionMode == .multicast {
-                if multicastGroup == nil {
-                    print("Multicast connection lost in background, reconnecting...")
-                    startMulticastListening()
-                }
-            }
         }
     }
     
@@ -3664,10 +3609,7 @@ extension CoTViewModel.CoTMessage {
 // MARK: - Webhook Integration
 extension CoTViewModel {
     
-    private func sendWebhookNotification(for message: CoTMessage) {
-        // Always drone detected for this branch (no FPV support)
-        let event: WebhookEvent = .droneDetected
-        
+    private func sendWebhookNotification(for message: CoTMessage, event: WebhookEvent = .droneDetected) {
         // Build data payload
         var data: [String: Any] = [
             "uid": message.uid,
@@ -3713,15 +3655,6 @@ extension CoTViewModel {
         WebhookManager.shared.sendWebhook(event: event, data: data, metadata: metadata)
     }
     
-    private func sendSystemWebhookAlert(_ title: String, _ message: String, event: WebhookEvent) {
-        let data: [String: Any] = [
-            "title": title,
-            "message": message,
-            "timestamp": Date()
-        ]
-        
-        WebhookManager.shared.sendWebhook(event: event, data: data)
-    }
 }
 
 // MARK: - MQTT and TAK Integration
