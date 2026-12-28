@@ -69,6 +69,11 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
     public var macIdHistory: [String: Set<String>] = [:]
     public var macProcessing: [String: Bool] = [:]
     private var lastNotificationTime: Date?
+    private var lastAircraftAlertTime = Date.distantPast
+    private var aircraftAlertTimes: [String: Date] = [:]
+    private var aircraftNotificationTimes: [String: Date] = [:]
+    private let aircraftAlertSpacing: TimeInterval = 10
+    private let aircraftNotificationCooldown: TimeInterval = 600
     private let notificationSpacing: TimeInterval = 5
     private var notifiedDrones: Set<String> = []  // Track which drones we've already notified about
     private var macToCAA: [String: String] = [:]
@@ -83,6 +88,11 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
     // MARK: - MQTT and TAK Integration
     private var mqttClient: MQTTClient?
     private var takClient: TAKClient?
+    private var activeMQTTConfiguration: MQTTConfiguration?
+    private var activeTAKConfiguration: TAKConfiguration?
+    private var activeLatticeConfiguration: LatticeClient.LatticeConfiguration?
+    private var mqttStateObserver: AnyCancellable?
+    private var takStateObserver: AnyCancellable?
     private var cancellables = Set<AnyCancellable>()
     private var publishedDrones: Set<String> = []
     
@@ -750,7 +760,8 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
             self.setupMQTTClient()
             self.setupTAKClient()
             self.setupLatticeClient()
-            
+            self.observeOutputSettings()
+
             Task.detached {
                 await MainActor.run {
                     SwiftDataStorageManager.shared.cleanupOldAircraftEncounters(maxAircraftCount: 200)
@@ -947,6 +958,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
     @objc private func handleAppDidBecomeActive() {
         isInBackground = false
         Task { @MainActor in
+            self.applyOutputSettings()
             self.restoreAlertRingsFromStorage()
         }
     }
@@ -1213,6 +1225,44 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         }
     }
     
+    /// Listening is only still switched on at launch when the last run ended
+    /// without a clean stop. Four quick unclean ends in a row leave it off.
+    @MainActor
+    func resumeAfterUnexpectedExit() {
+        guard Settings.shared.isListening else { return }
+        isInBackground = UIApplication.shared.applicationState == .background
+
+        let defaults = UserDefaults.standard
+        let now = Date().timeIntervalSince1970
+        let sinceLast = now - defaults.double(forKey: "lastAutomaticResume")
+        let quickResumes = (0..<60).contains(sinceLast) ? defaults.integer(forKey: "quickAutomaticResumes") + 1 : 0
+        defaults.set(now, forKey: "lastAutomaticResume")
+        defaults.set(quickResumes, forKey: "quickAutomaticResumes")
+
+        guard quickResumes < 3 else {
+            Settings.shared.isListening = false
+            defaults.set(0, forKey: "quickAutomaticResumes")
+            BackgroundDiagnostics.shared.log(.lifecycle, "listening left off", "app kept ending within a minute")
+            notifyListeningLeftOff()
+            return
+        }
+
+        BackgroundDiagnostics.shared.log(.lifecycle, "listening resumed", "last run ended without a clean stop")
+        startListening()
+    }
+
+    private func notifyListeningLeftOff() {
+        let content = UNMutableNotificationContent()
+        content.title = "Listening Is Off"
+        content.body = "The app kept closing unexpectedly. Open Settings and turn listening back on."
+        content.sound = .default
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "listening-left-off", content: content, trigger: nil)
+        ) { error in
+            if let error { print("Listening notification failed: \(error)") }
+        }
+    }
+
     func startListening() {
         // ATOMIC CHECK - Exit immediately if already in progress
         guard !isListeningCot && !isReconnecting && !isStarting else {
@@ -1287,7 +1337,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
                 SilentAudioKeepAlive.shared.start()
             }
 
-            if self.isInBackground && UIApplication.shared.applicationState == .background {
+            if UIApplication.shared.applicationState == .background {
                 print("Starting background processing (app is in background)")
                 self.backgroundManager.startBackgroundProcessing()
             } else {
@@ -1365,6 +1415,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
     }
 
     private func startMulticastListening() {
+        tearDownMulticastGroup()
         let host = NWEndpoint.Host(cachedMulticastHost)
         let port = NWEndpoint.Port(integerLiteral: cachedMulticastPort)
 
@@ -2041,9 +2092,9 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
                 let droneId = encounter.id
                 
                 // Get all proximity points with RSSI data
-                let proximityPoints = encounter.flightPath.filter {
-                    $0.isProximityPoint && $0.proximityRssi != nil && $0.proximityRssi ?? 0 > 0
-                }
+                let proximityPoints = SwiftDataStorageManager.shared.proximityPoints(for: droneId)
+                    .filter { ($0.proximityRssi ?? 0) > 0 }
+                    .map(\.pathPoint)
                 
                 guard !proximityPoints.isEmpty else { continue }
                 
@@ -2844,8 +2895,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         }
         
         // Get the encounter from storage
-        guard let encounter = DroneStorageManager.shared.fetchEncounter(id: droneId),
-              let lastPoint = encounter.flightPoints.max(by: { $0.timestamp < $1.timestamp }) else {
+        guard let lastPoint = SwiftDataStorageManager.shared.lastTrackPoint(for: droneId) else {
             return nil
         }
         
@@ -3009,25 +3059,12 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
 
             SwiftDataStorageManager.shared.logActivityForEncounter(id: signature.primaryId.id, timestamp: Date())
 
-            DetectionViewCache.shared.invalidate(signature.primaryId.id)
-
             guard BackgroundDiagnostics.isEnabled else { return }
 
-            guard let existing = DroneStorageManager.shared.fetchEncounter(id: signature.primaryId.id) else {
-                print("⚠️ Encounter not found for signature: \(signature.primaryId.id) - skipping position check")
-                return
-            }
-
-            let lastPoint = existing.flightPoints.last
-            let hasNewPosition = lastPoint?.latitude != signature.position.coordinate.latitude ||
-            lastPoint?.longitude != signature.position.coordinate.longitude ||
-            lastPoint?.altitude != signature.position.altitude
-
-            if hasNewPosition {
-                print("DEBUG:  Added new position to existing encounter: \(signature.primaryId.id)")
-            } else {
-                print("DEBUG:  Updated existing encounter data: \(signature.primaryId.id)")
-            }
+            let lastPoint = SwiftDataStorageManager.shared.lastTrackPoint(for: signature.primaryId.id)
+            let isStored = lastPoint?.latitude == signature.position.coordinate.latitude &&
+                lastPoint?.longitude == signature.position.coordinate.longitude
+            print("DEBUG:  Position \(isStored ? "stored" : "not stored") for encounter: \(signature.primaryId.id)")
         }
     }
     
@@ -3690,73 +3727,69 @@ extension CoTViewModel {
 // MARK: - MQTT and TAK Integration
 extension CoTViewModel {
     
-    /// Setup MQTT client and start connection
+    @MainActor
+    private func observeOutputSettings() {
+        Settings.shared.objectWillChange
+            .debounce(for: .seconds(2), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.applyOutputSettings() }
+            }
+            .store(in: &cancellables)
+    }
+
+    @MainActor
+    private func applyOutputSettings() {
+        guard UIApplication.shared.applicationState == .active else { return }
+        setupMQTTClient()
+        setupTAKClient()
+        setupLatticeClient()
+    }
+
+    /// Connects with the current MQTT settings; does nothing when they have not changed
+    @MainActor
     func setupMQTTClient() {
-        Task { @MainActor in
-            let config = Settings.shared.mqttConfiguration
-            guard config.enabled && config.isValid else {
-                self.mqttClient = nil
-                return
-            }
-            
-            self.mqttClient = MQTTClient(configuration: config)
-            self.mqttClient?.connect()
-            
-            // Observe connection state
-            self.mqttClient?.$state
-                .sink { state in
-                    print("MQTT state: \(state)")
-                }
-                .store(in: &self.cancellables)
-        }
+        let config = Settings.shared.mqttConfiguration
+        guard config != activeMQTTConfiguration else { return }
+        activeMQTTConfiguration = config
+
+        mqttStateObserver = nil
+        mqttClient?.disconnect()
+        mqttClient = nil
+        publishedDrones.removeAll()
+        guard config.enabled && config.isValid else { return }
+
+        let client = MQTTClient(configuration: config)
+        mqttClient = client
+        mqttStateObserver = client.$state.sink { print("MQTT state: \($0)") }
+        client.connect()
     }
-    
-    /// Setup TAK client and start connection
+
+    /// Connects with the current TAK settings; does nothing when they have not changed
+    @MainActor
     func setupTAKClient() {
-        Task { @MainActor in
-            var config = Settings.shared.takConfiguration
-            guard config.enabled && config.isValid else {
-                self.takClient = nil
-                return
-            }
-            
-            config.protocol = .udp
-            self.takClient = TAKClient(configuration: config, enrollmentManager: nil)
-            self.takClient?.connect()
-            
-            self.takClient?.$state
-                .sink { state in
-                    print("TAK state: \(state)")
-                }
-                .store(in: &self.cancellables)
-        }
+        let config = Settings.shared.takConfiguration
+        guard config != activeTAKConfiguration else { return }
+        activeTAKConfiguration = config
+
+        takStateObserver = nil
+        takClient?.disconnect()
+        takClient = nil
+        guard config.enabled && config.isValid else { return }
+
+        let client = TAKClient(configuration: config)
+        takClient = client
+        Settings.shared.takClient = client
+        takStateObserver = client.$state.sink { print("TAK state: \($0)") }
+        client.connect()
     }
     
+    /// Uses the current Lattice settings; does nothing when they have not changed
+    @MainActor
     func setupLatticeClient() {
-        Task { @MainActor in
-            let config = Settings.shared.latticeConfiguration
-            guard config.enabled && config.isValid else {
-                self.latticeClient = nil
-                return
-            }
-            
-            self.latticeClient = LatticeClient(configuration: config)
-            
-            NotificationCenter.default.publisher(for: .latticeSettingsChanged)
-                .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in
-                    guard let self = self else { return }
-                    Task { @MainActor in
-                        if Settings.shared.latticeEnabled {
-                            self.setupLatticeClient()
-                        } else {
-                            self.latticeClient = nil
-                        }
-                    }
-                }
-                .store(in: &self.cancellables)
-        }
+        let config = Settings.shared.latticeConfiguration
+        guard config != activeLatticeConfiguration else { return }
+        activeLatticeConfiguration = config
+        latticeClient = config.enabled && config.isValid ? LatticeClient(configuration: config) : nil
     }
     
     /// Publish drone detection to MQTT
@@ -3943,17 +3976,18 @@ extension CoTViewModel {
         // Escape special characters in text fields
         let escapedCallsign = xmlEscape(message.deviceName)
         let escapedRemarks = xmlEscape(message.selfIDText)
-        
+        let escapedUid = xmlEscape(message.uid)
+
         // Build CoT XML
         let xml = """
         <?xml version="1.0" encoding="UTF-8"?>
-        <event version="2.0" uid="\(message.uid)" type="a-f-A-M-H-Q" time="\(now)" start="\(now)" stale="\(stale)" how="m-g">
+        <event version="2.0" uid="\(escapedUid)" type="a-f-A-M-H-Q" time="\(now)" start="\(now)" stale="\(stale)" how="m-g">
             <point lat="\(message.lat)" lon="\(message.lon)" hae="\(message.alt)" ce="10.0" le="10.0"/>
             <detail>
                 <contact callsign="\(escapedCallsign)"/>
                 <remarks>\(escapedRemarks)</remarks>
-                <track course="\(message.direction ?? "0")" speed="\(message.speed)"/>
-                <uid Droneid="\(message.uid)"/>
+                <track course="\(xmlEscape(message.direction ?? "0"))" speed="\(xmlEscape(message.speed))"/>
+                <uid Droneid="\(escapedUid)"/>
             </detail>
         </event>
         """
@@ -4209,7 +4243,7 @@ extension CoTViewModel {
         print("Updated aircraft tracks: \(aircraft.count) aircraft")
 
         // Check for nearby aircraft if enabled
-        if Settings.shared.notificationsEnabled {
+        if Settings.shared.notificationsEnabled || Settings.shared.webhooksEnabled {
             checkNearbyAircraft(aircraft)
         }
         
@@ -4227,13 +4261,15 @@ extension CoTViewModel {
     /// Check for nearby aircraft and send notifications
     private func checkNearbyAircraft(_ aircraft: [Aircraft]) {
         Task { @MainActor in
+            LocationManager.shared.startLocationUpdates()
             guard let userLocation = LocationManager.shared.userLocation else { return }
-            
+
             let proximityThreshold: Double = 5000 // 5km in meters
             let minAltitude: Double = 1000 // Only alert for low-flying aircraft below 1000ft
             
             // Track which aircraft have alert rings
             var activeAircraftIds = Set<String>()
+            var nearby: [(aircraft: Aircraft, distance: Double)] = []
             
             for ac in aircraft {
                 let aircraftId = "aircraft-\(ac.hex)"
@@ -4247,8 +4283,8 @@ extension CoTViewModel {
                     let distance = userLocation.distance(from: aircraftLocation)
                     
                     if distance <= proximityThreshold {
-                        self.sendAircraftProximityNotification(for: ac, distance: distance)
-                        
+                        if altitude != 0 { nearby.append((ac, distance)) }
+
                         // Create alert ring for aircraft with RSSI data
                         if let rssi = ac.rssi {
                             self.updateAircraftAlertRing(for: ac, coordinate: coord, rssi: rssi)
@@ -4257,12 +4293,14 @@ extension CoTViewModel {
                     }
                 }
                 // Also handle aircraft with RSSI but no coordinates (similar to drones)
-                else if let rssi = ac.rssi, rssi != 0 {
+                else if ac.coordinate == nil, let rssi = ac.rssi, rssi != 0 {
                     self.updateAircraftAlertRing(for: ac, coordinate: userLocation.coordinate, rssi: rssi)
                     activeAircraftIds.insert(aircraftId)
                 }
             }
             
+            self.alertNextAircraft(nearby)
+
             // Clean up alert rings for aircraft no longer in proximity or without RSSI
             self.alertRings.removeAll { ring in
                 ring.droneId.hasPrefix("aircraft-") && !activeAircraftIds.contains(ring.droneId)
@@ -4313,13 +4351,33 @@ extension CoTViewModel {
         print("Created/Updated alert ring for aircraft \(aircraft.displayName): radius \(Int(distance))m, RSSI: \(Int(safe: rssi))dBFS")
     }
     
+    /// Alerts for one nearby aircraft every 10 seconds, longest-waiting first
+    @MainActor
+    private func alertNextAircraft(_ nearby: [(aircraft: Aircraft, distance: Double)]) {
+        let now = Date()
+        guard now.timeIntervalSince(lastAircraftAlertTime) >= aircraftAlertSpacing,
+              let next = nearby.min(by: {
+                  aircraftAlertTimes[$0.aircraft.hex] ?? .distantPast < aircraftAlertTimes[$1.aircraft.hex] ?? .distantPast
+              }) else { return }
+
+        lastAircraftAlertTime = now
+        aircraftAlertTimes = aircraftAlertTimes.filter { now.timeIntervalSince($0.value) < aircraftNotificationCooldown }
+        aircraftNotificationTimes = aircraftNotificationTimes.filter { now.timeIntervalSince($0.value) < aircraftNotificationCooldown }
+        aircraftAlertTimes[next.aircraft.hex] = now
+
+        if Settings.shared.notificationsEnabled, aircraftNotificationTimes[next.aircraft.hex] == nil {
+            aircraftNotificationTimes[next.aircraft.hex] = now
+            sendAircraftProximityNotification(for: next.aircraft, distance: next.distance)
+        }
+
+        if Settings.shared.webhooksEnabled {
+            sendAircraftWebhook(for: next.aircraft, distance: next.distance)
+        }
+    }
+
     /// Send notification for nearby aircraft
     @MainActor
     private func sendAircraftProximityNotification(for aircraft: Aircraft, distance: Double) {
-        // Rate limiting
-        guard let lastTime = lastNotificationTime,
-              Date().timeIntervalSince(lastTime) >= 10 else { return }
-        
         let content = UNMutableNotificationContent()
         content.title = "Low Aircraft Detected"
         content.body = "\(aircraft.displayName) - \(Int(distance))m away - Alt: \(aircraft.altitudeFeet ?? 0)ft"
@@ -4334,14 +4392,9 @@ extension CoTViewModel {
         UNUserNotificationCenter.current().add(request) { error in
             if let error = error {
                 print("Aircraft notification failed: \(error)")
+            } else {
+                print("Aircraft notification sent for \(aircraft.hex)")
             }
-        }
-        
-        lastNotificationTime = Date()
-        
-        // Also send webhook if enabled
-        if Settings.shared.webhooksEnabled {
-            sendAircraftWebhook(for: aircraft, distance: distance)
         }
     }
     

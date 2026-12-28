@@ -202,19 +202,17 @@ struct Aircraft: Identifiable, Codable, Equatable {
         lon = try container.decodeIfPresent(Double.self, forKey: .lon)
         
         // Try readsb format first (alt_baro)
-        altitude = try container.decodeIfPresent(Double.self, forKey: .altitude)
-        
+        altitude = try? container.decodeIfPresent(Double.self, forKey: .altitude)
+
         // If readsb format didn't work, try dump1090 format (altitude)
         if altitude == nil {
             let dump1090Container = try? decoder.container(keyedBy: Dump1090CodingKeys.self)
-            
-            // dump1090 can send "ground" as a string value for altitude
-            // Try to decode as Double first
-            if let altitudeValue = try dump1090Container?.decodeIfPresent(Double.self, forKey: .altitude) {
-                altitude = altitudeValue
-            } else if let altitudeString = try dump1090Container?.decodeIfPresent(String.self, forKey: .altitude),
-                      altitudeString == "ground" {
-                // If it's the string "ground", set altitude to 0
+            altitude = try? dump1090Container?.decodeIfPresent(Double.self, forKey: .altitude)
+
+            // Both formats send the string "ground" for aircraft on the ground
+            let text = (try? container.decodeIfPresent(String.self, forKey: .altitude))
+                ?? (try? dump1090Container?.decodeIfPresent(String.self, forKey: .altitude))
+            if altitude == nil, text == "ground" {
                 altitude = 0.0
             }
         }

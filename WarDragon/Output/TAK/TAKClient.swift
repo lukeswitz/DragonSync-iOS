@@ -38,6 +38,7 @@ class TAKClient: ObservableObject {
     @Published private(set) var lastError: Error?
     
     private var connection: NWConnection?
+    private var waitingReason: Error?
     private var reconnectTask: Task<Void, Never>?
     private let configuration: TAKConfiguration
     private let logger = Logger(subsystem: "com.wardragon", category: "TAKClient")
@@ -47,6 +48,7 @@ class TAKClient: ObservableObject {
     private let maxReconnectAttempts: Int = -1
     private let baseReconnectDelay: TimeInterval = 2.0
     private let maxReconnectDelay: TimeInterval = 60.0
+    private let stableConnectionTime: TimeInterval = 30.0
     
     private var messageQueue: [Data] = []
     private let maxQueueSize = 100
@@ -132,18 +134,12 @@ class TAKClient: ObservableObject {
             throw TAKError.notConnected
         }
         
-        // Frame the message according to TAK protocol
         let framedData: Data
         switch configuration.protocol {
         case .udp:
-            // UDP typically doesn't need framing but should be protobuf for modern TAK
-            // For now, send raw XML (legacy support)
             framedData = cotXML
-            
         case .tcp, .tls:
-            // TCP/TLS requires length-prefixed framing
-            // TAK protocol: 32-bit big-endian length prefix + data
-            framedData = frameTCPMessage(cotXML)
+            framedData = Self.streamMessage(cotXML)
         }
         
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -184,21 +180,14 @@ class TAKClient: ObservableObject {
         logger.debug("Sent CoT message (\(framedData.count) bytes, \(cotXML.count) payload)")
     }
     
-    /// Frame a message for TCP/TLS transmission using TAK protocol
-    /// TAK protocol uses 32-bit big-endian length prefix
-    private func frameTCPMessage(_ payload: Data) -> Data {
-        var framedData = Data()
-        
-        // Write 32-bit big-endian length
-        let length = UInt32(payload.count)
-        withUnsafeBytes(of: length.bigEndian) { bytes in
-            framedData.append(contentsOf: bytes)
+    /// TAK streaming connections carry an XML header, a newline, then the event.
+    /// Servers split the stream on "</event>" and allow nothing after it.
+    static func streamMessage(_ payload: Data) -> Data {
+        var event = String(decoding: payload, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if event.hasPrefix("<?xml"), let header = event.range(of: "?>") {
+            event = event[header.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        
-        // Append payload
-        framedData.append(payload)
-        
-        return framedData
+        return Data("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\(event)".utf8)
     }
     
     func send(_ cotXML: String) async throws {
@@ -212,13 +201,20 @@ class TAKClient: ObservableObject {
         while !Task.isCancelled {
             do {
                 try await establishConnection()
-                
+                let connectedAt = Date()
+
                 while !Task.isCancelled && state == .connected {
                     try await Task.sleep(nanoseconds: 1_000_000_000)
                 }
 
                 if !Task.isCancelled {
                     logger.warning("TAK connection lost, reconnecting")
+                    if Date().timeIntervalSince(connectedAt) >= stableConnectionTime {
+                        reconnectAttempts = 0
+                    } else {
+                        try await Task.sleep(nanoseconds: UInt64(calculateReconnectDelay() * 1_000_000_000))
+                        reconnectAttempts += 1
+                    }
                 }
 
             } catch {
@@ -262,10 +258,10 @@ class TAKClient: ObservableObject {
         
         switch configuration.protocol {
         case .tcp:
-            parameters = .tcp
+            parameters = NWParameters(tls: nil, tcp: Self.tcpOptions())
         case .tls:
             let tlsOptions = try createTLSOptions()
-            parameters = NWParameters(tls: tlsOptions, tcp: .init())
+            parameters = NWParameters(tls: tlsOptions, tcp: Self.tcpOptions())
         case .udp:
             parameters = .udp
         }
@@ -278,31 +274,53 @@ class TAKClient: ObservableObject {
             }
         }
 
+        waitingReason = nil
         let previous = connection
         connection = newConnection
         previous?.cancel()
         newConnection.start(queue: .global(qos: .userInitiated))
 
         try await waitForConnection()
+        if configuration.protocol != .udp {
+            discardIncoming(on: newConnection)
+        }
         await flushMessageQueue()
-        
-        // TODO: Setup receive handler for incoming CoT messages
-        // TCP/TLS incoming messages will also be framed with 32-bit length prefix
-        // UDP messages may not be framed (depends on TAK Server config)
-        // startReceiving()
     }
-    
+
+    private static func tcpOptions() -> NWProtocolTCP.Options {
+        let options = NWProtocolTCP.Options()
+        options.enableKeepalive = true
+        options.keepaliveIdle = 30
+        options.keepaliveInterval = 10
+        options.keepaliveCount = 3
+        return options
+    }
+
+    private func discardIncoming(on active: NWConnection) {
+        active.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self, weak active] _, _, isComplete, error in
+            Task { @MainActor in
+                guard let self, let active, self.connection === active else { return }
+                guard isComplete || error != nil else {
+                    self.discardIncoming(on: active)
+                    return
+                }
+                self.logger.warning("TAK server closed the connection: \(error?.localizedDescription ?? "end of stream", privacy: .public)")
+                self.connection = nil
+                active.cancel()
+                let reason: Error = error ?? TAKError.connectionClosed
+                self.lastError = reason
+                self.state = .failed(reason)
+            }
+        }
+    }
+
     private func createTLSOptions() throws -> NWProtocolTLS.Options {
         let options = NWProtocolTLS.Options()
         
         logger.info("Using enrollment certificate for TLS")
         
-        // TLS requires enrolled certificate
-        guard let enrollmentManager = enrollmentManager else {
-            logger.error("Enrollment manager not provided")
-            throw TAKError.tlsSetupFailed
-        }
-        
+        let enrollmentManager = self.enrollmentManager ?? TAKEnrollmentManager()
+
         guard enrollmentManager.enrollmentState.isValid else {
             logger.error("Certificate not enrolled or expired")
             throw TAKError.certificateLoadFailed
@@ -316,9 +334,22 @@ class TAKClient: ObservableObject {
                 options.securityProtocolOptions,
                 false
             )
+        } else if let anchor = try? enrollmentManager.getTruststoreCertificate() {
+            trustServersSigned(by: anchor, options: options)
         }
-        
+
         return options
+    }
+
+    private func trustServersSigned(by anchor: SecCertificate, options: NWProtocolTLS.Options) {
+        let queue = DispatchQueue.global(qos: .userInitiated)
+        sec_protocol_options_set_verify_block(options.securityProtocolOptions, { _, serverTrust, complete in
+            let trust = sec_trust_copy_ref(serverTrust).takeRetainedValue()
+            SecTrustSetAnchorCertificates(trust, [anchor] as CFArray)
+            SecTrustSetAnchorCertificatesOnly(trust, false)
+            let status = SecTrustEvaluateAsyncWithError(trust, queue) { _, isTrusted, _ in complete(isTrusted) }
+            if status != errSecSuccess { complete(false) }
+        }, queue)
     }
     
     private func setupClientIdentity(
@@ -384,7 +415,7 @@ class TAKClient: ObservableObject {
                 
                 if !resumed {
                     resumed = true
-                    continuation.resume(throwing: TAKError.connectionTimeout)
+                    continuation.resume(throwing: self.waitingReason ?? TAKError.connectionTimeout)
                 }
             }
         }
@@ -396,9 +427,8 @@ class TAKClient: ObservableObject {
             logger.info("Connected to TAK server \(self.configuration.host, privacy: .public):\(self.configuration.port, privacy: .public)")
             await MainActor.run {
                 self.state = .connected
-                self.reconnectAttempts = 0
             }
-            
+
         case .failed(let error):
             logger.error("Connection failed: \(error.localizedDescription, privacy: .public)")
             await MainActor.run {
@@ -415,7 +445,8 @@ class TAKClient: ObservableObject {
                     self.reconnectAttempts = 0
                 }
             } else {
-                logger.debug("Connection waiting: \(error.localizedDescription, privacy: .public)")
+                logger.warning("Connection waiting: \(error.localizedDescription, privacy: .public)")
+                waitingReason = error
             }
             
         case .cancelled:
@@ -469,7 +500,8 @@ enum TAKError: LocalizedError {
     case certificateLoadFailed
     case connectionFailed
     case connectionTimeout
-    
+    case connectionClosed
+
     var errorDescription: String? {
         switch self {
         case .invalidConfiguration:
@@ -486,6 +518,8 @@ enum TAKError: LocalizedError {
             return "Connection to TAK server failed"
         case .connectionTimeout:
             return "Connection timeout"
+        case .connectionClosed:
+            return "TAK server closed the connection"
         }
     }
 }

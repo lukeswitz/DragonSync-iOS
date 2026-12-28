@@ -267,7 +267,7 @@ class ADSBClient: ObservableObject {
                     
                     stored.lastSeen = aircraft.lastSeen
                     
-                    if let lastPoint = stored.flightPoints.last {
+                    if let lastPoint = stored.flightPoints.max(by: { $0.timestamp < $1.timestamp }) {
                         let loc1 = CLLocation(latitude: lastPoint.latitude, longitude: lastPoint.longitude)
                         let loc2 = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
                         if loc1.distance(from: loc2) > 10 {
@@ -278,10 +278,10 @@ class ADSBClient: ObservableObject {
                     }
                     
                     if stored.flightPoints.count > 1000 {
-                        let toRemove = Array(stored.flightPoints.prefix(500))
                         guard let context = SwiftDataStorageManager.shared.modelContext else { return }
-                        toRemove.forEach { context.delete($0) }
-                        stored.flightPoints.removeFirst(500)
+                        let byAge = stored.flightPoints.sorted { $0.timestamp < $1.timestamp }
+                        stored.flightPoints = Array(byAge.dropFirst(500))
+                        byAge.prefix(500).forEach { context.delete($0) }
                     }
                     
                     stored.metadata["callsign"] = aircraft.flight ?? ""
@@ -299,10 +299,10 @@ class ADSBClient: ObservableObject {
                         )
                         stored.signatures.append(signature)
                         if stored.signatures.count > 500 {
-                            let toRemove = Array(stored.signatures.prefix(250))
                             guard let context = SwiftDataStorageManager.shared.modelContext else { return }
-                            toRemove.forEach { context.delete($0) }
-                            stored.signatures.removeFirst(250)
+                            let byAge = stored.signatures.sorted { $0.timestamp < $1.timestamp }
+                            stored.signatures = Array(byAge.dropFirst(250))
+                            byAge.prefix(250).forEach { context.delete($0) }
                         }
                     }
                     

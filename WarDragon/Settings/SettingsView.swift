@@ -14,6 +14,7 @@ struct SettingsView: View {
     @ObservedObject var cotHandler : CoTViewModel
     @StateObject private var settings = Settings.shared
     @StateObject private var openSkyService = OpenSkyService.shared
+    @State private var confirmPointLimit = false
     
     var body: some View {
         #if DEBUG
@@ -440,45 +441,68 @@ struct SettingsView: View {
             }
             
             Section("Flight Path Storage") {
-                ThresholdSlider(
-                    title: "Points Kept Per Drone",
-                    value: Binding(
-                        get: { Double(settings.flightPointRetentionLimit) },
-                        set: { settings.flightPointRetentionLimit = Int($0) }
-                    ),
-                    range: 100...5000,
-                    step: 100,
-                    unit: " pts",
-                    color: .blue
-                )
+                Toggle("Keep Every Point", isOn: Binding(
+                    get: { settings.keepAllFlightPoints },
+                    set: { keep in
+                        if keep {
+                            settings.keepAllFlightPoints = true
+                        } else {
+                            confirmPointLimit = true
+                        }
+                    }
+                ))
+                .alert("Limit Stored Points?", isPresented: $confirmPointLimit) {
+                    Button("Limit Points", role: .destructive) { settings.keepAllFlightPoints = false }
+                    Button("Keep Every Point", role: .cancel) {}
+                } message: {
+                    Text("Drones with more than \(settings.flightPointRetentionLimit) stored points will permanently lose their oldest points the next time they are detected.")
+                }
 
-                ThresholdSlider(
-                    title: "Min Interval Between Points",
-                    value: Binding(
-                        get: { settings.flightPointMinIntervalSeconds },
-                        set: { settings.flightPointMinIntervalSeconds = $0 }
-                    ),
-                    range: 1...60,
-                    step: 1,
-                    unit: "s",
-                    color: .blue
-                )
+                if settings.keepAllFlightPoints {
+                    Text("Every position received is stored and none are deleted. Long sessions use more storage. Turn this off to set limits.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                } else {
+                    ThresholdSlider(
+                        title: "Points Kept Per Drone",
+                        value: Binding(
+                            get: { Double(settings.flightPointRetentionLimit) },
+                            set: { settings.flightPointRetentionLimit = Int($0) }
+                        ),
+                        range: 100...5000,
+                        step: 100,
+                        unit: " pts",
+                        color: .blue
+                    )
 
-                ThresholdSlider(
-                    title: "Min Movement Between Points",
-                    value: Binding(
-                        get: { settings.flightPointMinDistanceMeters },
-                        set: { settings.flightPointMinDistanceMeters = $0 }
-                    ),
-                    range: 0...100,
-                    step: 1,
-                    unit: "m",
-                    color: .blue
-                )
+                    ThresholdSlider(
+                        title: "Min Interval Between Points",
+                        value: Binding(
+                            get: { settings.flightPointMinIntervalSeconds },
+                            set: { settings.flightPointMinIntervalSeconds = $0 }
+                        ),
+                        range: 1...60,
+                        step: 1,
+                        unit: "s",
+                        color: .blue
+                    )
 
-                Text("A point is stored when the drone moves past the distance OR the interval elapses. 0m records any movement. Oldest points beyond the limit are deleted.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+                    ThresholdSlider(
+                        title: "Min Movement Between Points",
+                        value: Binding(
+                            get: { settings.flightPointMinDistanceMeters },
+                            set: { settings.flightPointMinDistanceMeters = $0 }
+                        ),
+                        range: 0...100,
+                        step: 1,
+                        unit: "m",
+                        color: .blue
+                    )
+
+                    Text("A point is stored when the drone moves past the distance OR the interval elapses. 0m records any movement. Oldest points beyond the limit are deleted.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
             }
 
             Section("Data Management") {

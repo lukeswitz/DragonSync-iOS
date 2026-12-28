@@ -33,6 +33,15 @@ class Settings: ObservableObject {
         // Migrate sensitive data from UserDefaults to Keychain on first launch
         KeychainManager.migrateSensitiveData()
         UIApplication.shared.isIdleTimerDisabled = keepScreenOn
+        chooseFlightPointDefault()
+    }
+
+    private func chooseFlightPointDefault() {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: "keepAllFlightPoints") == nil else { return }
+        let hasChosenLimits = ["flightPointRetentionLimit", "flightPointMinIntervalSeconds", "flightPointMinDistanceMeters"]
+            .contains { defaults.object(forKey: $0) != nil }
+        defaults.set(!hasChosenLimits, forKey: "keepAllFlightPoints")
     }
     
     
@@ -64,6 +73,11 @@ class Settings: ObservableObject {
         }
     }
     @AppStorage("enableBackgroundDetection") var enableBackgroundDetection = true {
+        didSet {
+            objectWillChange.send()
+        }
+    }
+    @AppStorage("keepAllFlightPoints") var keepAllFlightPoints = true {
         didSet {
             objectWillChange.send()
         }
@@ -300,28 +314,24 @@ class Settings: ObservableObject {
     @AppStorage("takEnabled") var takEnabled = false {
         didSet {
             objectWillChange.send()
-            setupTAKClient()
         }
     }
     
     @AppStorage("takHost") var takHost: String = "" {
         didSet {
             objectWillChange.send()
-            setupTAKClient()
         }
     }
     
     @AppStorage("takPort") var takPort: Int = 8089 {
         didSet {
             objectWillChange.send()
-            setupTAKClient()
         }
     }
     
     @AppStorage("takProtocol") private var takProtocolRaw: String = TAKProtocol.tls.rawValue {
         didSet {
             objectWillChange.send()
-            setupTAKClient()
         }
     }
     
@@ -381,38 +391,11 @@ class Settings: ObservableObject {
             takEnrollmentPassword = newValue.enrollmentPassword ?? ""
             takTLSEnabled = newValue.tlsEnabled
             takSkipVerification = newValue.skipVerification
-            
-            setupTAKClient()
         }
     }
-    
-    var _takClient: TAKClient?
-    var _takEnrollmentManager: TAKEnrollmentManager?
-    
-    var takClient: TAKClient? {
-        if _takClient == nil && takEnabled {
-            setupTAKClient()
-        }
-        return _takClient
-    }
-    
-    private func setupTAKClient() {
-        _takClient?.disconnect()
-        _takClient = nil
-        _takEnrollmentManager = nil
-        
-        guard takEnabled else {
-            return
-        }
-        
-        if takProtocol == .tls {
-            _takEnrollmentManager = TAKEnrollmentManager()
-        }
-        
-        _takClient = TAKClient(configuration: takConfiguration, enrollmentManager: _takEnrollmentManager)
-        _takClient?.connect()
-    }
-    
+
+    weak var takClient: TAKClient?
+
     func updateTAKConfiguration(_ config: TAKConfiguration) {
         takConfiguration = config
     }
@@ -634,14 +617,12 @@ class Settings: ObservableObject {
     @AppStorage("latticeEnabled") var latticeEnabled = false {
         didSet {
             objectWillChange.send()
-            NotificationCenter.default.post(name: .latticeSettingsChanged, object: nil)
         }
     }
     
     @AppStorage("latticeServerURL") var latticeServerURL: String = "https://sandbox.lattice-das.com" {
         didSet {
             objectWillChange.send()
-            NotificationCenter.default.post(name: .latticeSettingsChanged, object: nil)
         }
     }
     
@@ -662,14 +643,12 @@ class Settings: ObservableObject {
     @AppStorage("latticeOrganizationID") var latticeOrganizationID: String = "" {
         didSet {
             objectWillChange.send()
-            NotificationCenter.default.post(name: .latticeSettingsChanged, object: nil)
         }
     }
     
     @AppStorage("latticeSiteID") var latticeSiteID: String = "" {
         didSet {
             objectWillChange.send()
-            NotificationCenter.default.post(name: .latticeSettingsChanged, object: nil)
         }
     }
     
@@ -907,6 +886,5 @@ class Settings: ObservableObject {
 // MARK: - Notification Names
 extension Notification.Name {
     static let adsbSettingsChanged = Notification.Name("adsbSettingsChanged")
-    static let latticeSettingsChanged = Notification.Name("latticeSettingsChanged")
 }
 

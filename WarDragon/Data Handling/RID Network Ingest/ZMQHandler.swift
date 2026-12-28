@@ -715,14 +715,15 @@ class ZMQHandler: ObservableObject {
         let remarksContent = "Transmission Type: \(transmissionType), MAC: \(mac), RSSI: \(rssi)dBm, CAA: \(caaReg), ID Type: \(idType), UA Type: \(uaType), Manufacturer: \(manufacturer), Channel: \(String(describing: channel)), PHY: \(String(describing: phy)), Operator ID: \(opID), Access Address: \(String(describing: accessAddress)), Advertisement Mode: \(String(describing: advMode)), Device ID: \(String(describing: deviceId)), Sequence ID: \(String(describing: sequenceId)), Advertisement Address: \(String(describing: advAddress)), Protocol Version: \(protocol_version.isEmpty ? mProtocol : protocol_version), Location/Vector: [Speed: \(speed) m/s, Vert Speed: \(vspeed) m/s, Geodetic Altitude: \(alt) m, Altitude \(operator_alt_geo) m, Classification: \(classification), Height AGL: \(height_agl) m, Height Type: \(height_type), Pressure Altitude: \(pressure_altitude) m, EW Direction Segment: \(ew_dir_segment), Speed Multiplier: \(speed_multiplier), Operational Status: \(op_status), Direction: \(direction), Course: \(direction)°, Track Speed: \(speed) m/s, Timestamp: \(timestamp), Runtime: \(mRuntime), Index: \(mIndex), Status: \(status), Alt Pressure: \(alt_pressure) m, Horizontal Accuracy: \(horiz_acc), Vertical Accuracy: \(vert_acc), Baro Accuracy: \(baro_acc), Speed Accuracy: \(speed_acc)], Text: \(selfIDtext), Description: \(desc), SelfID Description: \(selfIDDesc), System: [Operator Lat: \(operator_lat), Operator Lon: \(operator_lon), Home Lat: \(homeLat), Home Lon: \(homeLon)]\(backendMetadata)\(ridInfo)\(droneidGoExtras)"
         
         let escapedRemarks = xmlEscape(remarksContent)
-        
+        let escapedId = xmlEscape("\(droneId)")
+
         let xmlOutput = """
-        <event version="2.0" uid="drone-\(droneId)" type="a-u-A-M-H-R" time="\(now)" start="\(now)" stale="\(stale)" how="m-g">
-            <point lat="\(lat)" lon="\(lon)" hae="\(alt)" ce="9999999" le="999999"/>
+        <event version="2.0" uid="drone-\(escapedId)" type="a-u-A-M-H-R" time="\(now)" start="\(now)" stale="\(stale)" how="m-g">
+            <point lat="\(xmlEscape("\(lat)"))" lon="\(xmlEscape("\(lon)"))" hae="\(xmlEscape("\(alt)"))" ce="9999999" le="999999"/>
             <detail>
-                <track course="\(direction)" speed="\(speed)"/>
+                <track course="\(xmlEscape("\(direction)"))" speed="\(xmlEscape("\(speed)"))"/>
                 <remarks>\(escapedRemarks)</remarks>
-                <contact endpoint="" phone="" callsign="drone-\(droneId)"/>
+                <contact endpoint="" phone="" callsign="drone-\(escapedId)"/>
                 <precisionlocation geopointsrc="GPS" altsrc="GPS"/>
                 <color argb="-256"/>
                 <usericon iconsetpath="34ae1613-9645-4222-a9d2-e5f243dea2865/Military/UAV_quad.png"/>
@@ -745,7 +746,7 @@ class ZMQHandler: ObservableObject {
             <event version="2.0" uid="\(fpvId)" type="a-u-A-M-H-R-F" time="\(now)" start="\(now)" stale="\(stale)" how="m-g">
                 <point lat="0.0" lon="0.0" hae="0" ce="9999999" le="999999"/>
                 <detail>
-                    <remarks>FPV Update, RSSI: \(Int(safe: rssi))dBm, Frequency: \(frequency) MHz, Source: \(source)</remarks>
+                    <remarks>FPV Update, RSSI: \(Int(safe: rssi))dBm, Frequency: \(frequency) MHz, Source: \(xmlEscape(source))</remarks>
                     <contact endpoint="" phone="" callsign="FPV \(Int(safe: frequency))MHz"/>
                     <precisionlocation geopointsrc="GPS" altsrc="GPS"/>
                     <color argb="-1"/>
@@ -795,10 +796,10 @@ class ZMQHandler: ObservableObject {
         
         // Format CoT XML
         let xml = """
-        <event version="2.0" uid="\(fpvId)" type="\(eventType)" time="\(now)" start="\(now)" stale="\(stale)" how="m-g">
+        <event version="2.0" uid="\(xmlEscape(fpvId))" type="\(eventType)" time="\(now)" start="\(now)" stale="\(stale)" how="m-g">
             <point lat="0.0" lon="0.0" hae="0" ce="9999999" le="999999"/>
             <detail>
-                <remarks>FPV \(status), RSSI: \(Int(safe: rssi))dBm, Frequency: \(Int(safe: frequency)) MHz, Source: \(source), Time: \(time)s</remarks>
+                <remarks>FPV \(xmlEscape(status)), RSSI: \(Int(safe: rssi))dBm, Frequency: \(Int(safe: frequency)) MHz, Source: \(xmlEscape(source)), Time: \(time)s</remarks>
                 <contact endpoint="" phone="" callsign="FPV \(Int(safe: frequency))MHz"/>
                 <precisionlocation geopointsrc="GPS" altsrc="GPS"/>
                 <color argb="-1"/>
@@ -815,7 +816,10 @@ class ZMQHandler: ObservableObject {
     
     /// XML-escape special characters to prevent parsing errors
     private func xmlEscape(_ text: String) -> String {
-        return text
+        let allowed = text.unicodeScalars.filter {
+            $0.value >= 0x20 && $0.value != 0xFFFE && $0.value != 0xFFFF || [0x9, 0xA, 0xD].contains($0.value)
+        }
+        return String(String.UnicodeScalarView(allowed))
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
@@ -1244,12 +1248,12 @@ class ZMQHandler: ObservableObject {
         print("DEBUG: AntSDR Temps - Pluto: \(plutoTemp)°C, Zynq: \(zynqTemp)°C")
         
         let xml = """
-        <event version="2.0" uid="\(serialNumber)" type="b-m-p-s-m">
+        <event version="2.0" uid="\(xmlEscape("\(serialNumber)"))" type="b-m-p-s-m">
             <point lat="\(gpsData["latitude"] as? Double ?? 0.0)" lon="\(gpsData["longitude"] as? Double ?? 0.0)" hae="\(gpsData["altitude"] as? Double ?? 0.0)" ce="9999999" le="9999999"/>
             <detail>
                 <track course="\(gpsData["track"] as? Double ?? 0.0)" speed="\(gpsData["speed"] as? Double ?? 0.0)"/>
                 <status readiness="true"/>
-                <remarks>\(remarks)</remarks>
+                <remarks>\(xmlEscape(remarks))</remarks>
             </detail>
         </event>
         """

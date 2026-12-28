@@ -294,8 +294,7 @@ struct DroneDetailView: View {
                     }
 
                     if showFlightPath && resolvedFlightPath.count > 1 {
-                        let smoothedPath = FlightPathSmoother.smoothPath(resolvedFlightPath, smoothness: 4)
-                        MapPolyline(coordinates: smoothedPath)
+                        MapPolyline(coordinates: DetectionViewCache.shared.smooth(resolvedFlightPath))
                             .stroke(.purple, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
                     }
 
@@ -315,16 +314,20 @@ struct DroneDetailView: View {
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name("DroneInfoUpdated"))) { _ in
                 refreshFlightPath()
             }
+            .onReceive(NotificationCenter.default.publisher(for: DetectionViewCache.pathLoaded)) { note in
+                guard note.userInfo?["droneId"] as? String == message.uid else { return }
+                refreshFlightPath()
+            }
         }
     }
 
+    private var trace: FlightTrace {
+        let stored = DetectionViewCache.shared.trace(for: message.uid)
+        return stored.pointCount > 0 ? stored : FlightTrace(flightPath)
+    }
+
     private func refreshFlightPath() {
-        let stored = DroneStorageManager.shared
-            .fetchEncounter(id: message.uid)?.flightPath
-            .filter { !$0.isProximityPoint }
-            .filter { !($0.latitude == 0 && $0.longitude == 0) }
-            .sorted { $0.timestamp < $1.timestamp }
-            .map { $0.coordinate } ?? flightPath
+        let stored = trace.coordinates
         let same = stored.count == resolvedFlightPath.count
             && zip(stored, resolvedFlightPath).allSatisfy {
                 $0.latitude == $1.latitude && $0.longitude == $1.longitude
@@ -624,13 +627,13 @@ struct DroneDetailView: View {
                         .foregroundColor(.secondary)
                         .padding(.top, 8)
                 } else {
-                    DroneInfoRow(title: "Total Points", value: "\(flightPath.count)")
-                    
-                    if flightPath.count > 1 {
-                        let distance = calculateTotalDistance()
-                        DroneInfoRow(title: "Total Distance", value: String(format: "%.1f m", distance))
-                        
-                        if let bounds = calculateFlightBounds() {
+                    let trace = trace
+                    DroneInfoRow(title: "Total Points", value: "\(trace.pointCount)")
+
+                    if trace.pointCount > 1 {
+                        DroneInfoRow(title: "Total Distance", value: String(format: "%.1f m", trace.distance))
+
+                        if let bounds = calculateFlightBounds(trace) {
                             DroneInfoRow(
                                 title: "Area Covered",
                                 value: String(format: "%.0f m × %.0f m", bounds.northSouthSpan, bounds.eastWestSpan)
@@ -750,23 +753,11 @@ struct DroneDetailView: View {
         )
     }
     
-    private func calculateTotalDistance() -> Double {
-        guard flightPath.count > 1 else { return 0 }
-        
-        var totalDistance: Double = 0
-        for i in 1..<flightPath.count {
-            totalDistance += flightPath[i-1].distance(to: flightPath[i])
-        }
-        return totalDistance
-    }
-    
-    private func calculateFlightBounds() -> (northSouthSpan: Double, eastWestSpan: Double)? {
-        guard flightPath.count > 1 else { return nil }
-        let latitudes = flightPath.map { $0.latitude }
-        let longitudes = flightPath.map { $0.longitude }
-        let latDelta = (latitudes.max() ?? 0) - (latitudes.min() ?? 0)
-        let lonDelta = (longitudes.max() ?? 0) - (longitudes.min() ?? 0)
-        let midLatitude = ((latitudes.max() ?? 0) + (latitudes.min() ?? 0)) / 2
+    private func calculateFlightBounds(_ trace: FlightTrace) -> (northSouthSpan: Double, eastWestSpan: Double)? {
+        guard let latitudes = trace.latitudeRange, let longitudes = trace.longitudeRange else { return nil }
+        let latDelta = latitudes.upperBound - latitudes.lowerBound
+        let lonDelta = longitudes.upperBound - longitudes.lowerBound
+        let midLatitude = (latitudes.upperBound + latitudes.lowerBound) / 2
         let metersPerDegree = 111_000.0
         let metersPerDegreeLon = metersPerDegree * cos(midLatitude * .pi / 180)
         let northSouthSpan = latDelta * metersPerDegree

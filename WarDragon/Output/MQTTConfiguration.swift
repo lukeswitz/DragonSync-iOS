@@ -128,17 +128,6 @@ struct MQTTConfiguration: Codable, Equatable {
     var statusTopicPath: String {
         buildTopic(statusTopic)
     }
-    
-    static func == (lhs: MQTTConfiguration, rhs: MQTTConfiguration) -> Bool {
-        lhs.enabled == rhs.enabled &&
-        lhs.host == rhs.host &&
-        lhs.port == rhs.port &&
-        lhs.useTLS == rhs.useTLS &&
-        lhs.username == rhs.username &&
-        lhs.password == rhs.password &&
-        lhs.baseTopic == rhs.baseTopic &&
-        lhs.qos == rhs.qos
-    }
 }
 
 // MARK: - MQTT Message Types

@@ -682,7 +682,8 @@ struct StoredEncountersView: View {
         @State private var selectedMapType: MapStyle = .standard
         @State private var mapCameraPosition: MapCameraPosition = .automatic
         @EnvironmentObject var cotViewModel: CoTViewModel
-        @State private var flightPoints: [StoredFlightPoint] = []
+        @State private var flightPoints: [FlightPathPoint] = []
+        @State private var dronePath: [FlightPathPoint] = []
         @State private var signatures: [StoredSignature] = []
         @State private var isDataLoaded = false
         @State private var mapPositionSet = false
@@ -697,12 +698,12 @@ struct StoredEncountersView: View {
         @State private var cachedHomeItems: [MapPointItem] = []
         @State private var lastSignatureHash: Int = 0
         @State private var cachedSmoothedDronePath: [CLLocationCoordinate2D] = []
-        @State private var lastDronePathCount: Int = -1
 
-        /// Catmull-Rom emits 5x the input points. Long paths are drawn raw so a
-        /// retained 5000-point flight cannot become a 25000-coordinate polyline.
-        private static func smoothed(_ coords: [CLLocationCoordinate2D]) -> [CLLocationCoordinate2D] {
-            guard coords.count > 2, coords.count <= 600 else { return coords }
+        /// Catmull-Rom emits 5x the input points, so long paths are drawn
+        /// unsmoothed and capped at the display limit.
+        nonisolated private static func smoothed(_ coords: [CLLocationCoordinate2D]) -> [CLLocationCoordinate2D] {
+            guard coords.count > 2 else { return coords }
+            guard coords.count <= 600 else { return FlightTrace(coords).coordinates }
             return FlightPathSmoother.smoothPath(coords, smoothness: 4)
         }
         
@@ -931,7 +932,7 @@ struct StoredEncountersView: View {
                         } label: {
                             Label("Replay Flight", systemImage: "play.circle")
                         }
-                        .disabled(replayDronePath.count < 2)
+                        .disabled(dronePath.count < 2)
 
                         Divider()
 
@@ -984,11 +985,8 @@ struct StoredEncountersView: View {
         }
         
         private var mapSection: some View {
-            let droneFlightPoints = flightPoints
-                .filter { !$0.isProximityPoint }
-                .filter { !($0.latitude == 0 && $0.longitude == 0) }
-                .sorted { $0.timestamp < $1.timestamp }
-            
+            let droneFlightPoints = dronePath
+
             let isFPVEncounter = encounter.id.hasPrefix("fpv-") || isFPVDetection
             
             // Get proximity points with RSSI for FPV detections
@@ -1017,18 +1015,8 @@ struct StoredEncountersView: View {
                 homeItems = cachedHomeItems
             }
 
-            let smoothedDronePath: [CLLocationCoordinate2D]
-            if droneFlightPoints.count != lastDronePathCount {
-                let computed = Self.smoothed(droneFlightPoints.map { $0.coordinate })
-                smoothedDronePath = computed
-                DispatchQueue.main.async {
-                    cachedSmoothedDronePath = computed
-                    lastDronePathCount = droneFlightPoints.count
-                }
-            } else {
-                smoothedDronePath = cachedSmoothedDronePath
-            }
-            
+            let smoothedDronePath = cachedSmoothedDronePath
+
             let alertRings = cotViewModel.alertRings.filter { ring in
                 ring.droneId == encounter.id ||
                 ring.droneId.hasPrefix("\(encounter.id)-")
@@ -1367,14 +1355,14 @@ struct StoredEncountersView: View {
         }
 
         private var replayDronePath: [FlightReplaySample] {
-            flightPoints
-                .filter { !$0.isProximityPoint && !($0.latitude == 0 && $0.longitude == 0) }
-                .sorted { $0.timestamp < $1.timestamp }
-                .map {
-                    FlightReplaySample(coordinate: $0.coordinate,
-                                       altitude: $0.altitude,
-                                       timestamp: $0.timestamp)
-                }
+            let step = max(1, (dronePath.count + FlightTrace.displayLimit - 1) / FlightTrace.displayLimit)
+            var samples = stride(from: 0, to: dronePath.count, by: step).map { dronePath[$0] }
+            if let last = dronePath.last, samples.last?.timestamp != last.timestamp { samples.append(last) }
+            return samples.map {
+                FlightReplaySample(coordinate: $0.coordinate,
+                                   altitude: $0.altitude,
+                                   timestamp: $0.timestamp)
+            }
         }
 
         private var replayOperatorPath: [FlightReplaySample] {
@@ -1406,54 +1394,15 @@ struct StoredEncountersView: View {
                 return
             }
             
-            // Create background context for expensive operations
-            let backgroundContext = ModelContext(container)
-            backgroundContext.autosaveEnabled = false // Don't auto-save in background
-            
-            var descriptor = FetchDescriptor<StoredDroneEncounter>(
-                predicate: #Predicate { $0.id == encounterId }
-            )
-            descriptor.relationshipKeyPathsForPrefetching = [
-                \.flightPoints,
-                \.signatures
-            ]
-            
             do {
-                let results = try backgroundContext.fetch(descriptor)
-                
-                guard let freshEncounter = results.first else {
-                    await MainActor.run {
-                        self.isDataLoaded = true
-                    }
+                let loading = Task.detached(priority: .userInitiated) {
+                    try Self.readRelationships(encounterId, in: container)
+                }
+                guard let loaded = try await loading.value else {
+                    self.isDataLoaded = true
                     return
                 }
-                
-                // Backfill activity log if needed
-                freshEncounter.backfillActivityLog()
-                try? backgroundContext.save()
-                
-                // Extract data from managed objects into plain tuples
-                // This prevents relationship faults when switching back to main thread
-                let pointsData = freshEncounter.flightPoints.map { point in
-                    (latitude: point.latitude,
-                     longitude: point.longitude,
-                     altitude: point.altitude,
-                     timestamp: point.timestamp,
-                     homeLatitude: point.homeLatitude,
-                     homeLongitude: point.homeLongitude,
-                     isProximityPoint: point.isProximityPoint,
-                     proximityRssi: point.proximityRssi,
-                     proximityRadius: point.proximityRadius)
-                }
 
-                let signaturesData = freshEncounter.signatures.map { sig in
-                    (timestamp: sig.timestamp,
-                     rssi: sig.rssi,
-                     speed: sig.speed,
-                     height: sig.height,
-                     mac: sig.mac)
-                }
-                
                 let fpvDetection = encounterId.hasPrefix("fpv-") || metadata["isFPVDetection"] == "true"
                 
                 // Switch back to main actor to update UI state
@@ -1463,22 +1412,12 @@ struct StoredEncountersView: View {
                         return
                     }
                     
+                    self.flightPoints = loaded.points
+                    self.dronePath = loaded.dronePath
+                    self.cachedSmoothedDronePath = loaded.displayPath
+
                     // Create new unmanaged objects for UI display
-                    self.flightPoints = pointsData.map { data in
-                        StoredFlightPoint(
-                            latitude: data.latitude,
-                            longitude: data.longitude,
-                            altitude: data.altitude,
-                            timestamp: data.timestamp,
-                            homeLatitude: data.homeLatitude,
-                            homeLongitude: data.homeLongitude,
-                            isProximityPoint: data.isProximityPoint,
-                            proximityRssi: data.proximityRssi,
-                            proximityRadius: data.proximityRadius
-                        )
-                    }
-                    
-                    self.signatures = signaturesData.map { data in
+                    self.signatures = loaded.signatures.map { data in
                         StoredSignature(
                             timestamp: data.timestamp,
                             rssi: data.rssi,
@@ -1500,6 +1439,38 @@ struct StoredEncountersView: View {
             }
         }
         
+        private struct LoadedRelationships: Sendable {
+            let points: [FlightPathPoint]
+            let dronePath: [FlightPathPoint]
+            let displayPath: [CLLocationCoordinate2D]
+            let signatures: [(timestamp: TimeInterval, rssi: Double, speed: Double, height: Double, mac: String?)]
+        }
+
+        nonisolated private static func readRelationships(_ encounterId: String, in container: ModelContainer) throws -> LoadedRelationships? {
+            let context = ModelContext(container)
+            context.autosaveEnabled = false
+
+            var descriptor = FetchDescriptor<StoredDroneEncounter>(
+                predicate: #Predicate { $0.id == encounterId }
+            )
+            descriptor.relationshipKeyPathsForPrefetching = [\.flightPoints, \.signatures]
+            guard let encounter = try context.fetch(descriptor).first else { return nil }
+
+            encounter.backfillActivityLog()
+            if context.hasChanges { try? context.save() }
+
+            let points = encounter.flightPath
+            let dronePath = points.filter { !$0.isProximityPoint && !($0.latitude == 0 && $0.longitude == 0) }
+            return LoadedRelationships(
+                points: points,
+                dronePath: dronePath,
+                displayPath: smoothed(dronePath.map(\.coordinate)),
+                signatures: encounter.signatures.sorted { $0.timestamp < $1.timestamp }.map {
+                    ($0.timestamp, $0.rssi, $0.speed, $0.height, $0.mac)
+                }
+            )
+        }
+
         private func setupInitialMapPosition() {
             guard !mapPositionSet else { return }
             
@@ -1920,11 +1891,23 @@ struct StoredEncountersView: View {
     struct FlightDataChart: View {
         let title: String
         let data: [Double]
-        
+        private static let drawLimit = 400
+
         // Accept lazy sequences
         init<S: Sequence>(title: String, data: S) where S.Element == Double {
             self.title = title
-            self.data = Array(data)
+            self.data = Self.outline(Array(data))
+        }
+
+        private static func outline(_ values: [Double]) -> [Double] {
+            guard values.count > drawLimit * 2 else { return values }
+            let size = (values.count + drawLimit - 1) / drawLimit
+            return stride(from: 0, to: values.count, by: size).flatMap { start -> [Double] in
+                let bucket = values[start..<min(start + size, values.count)]
+                guard let low = bucket.indices.min(by: { bucket[$0] < bucket[$1] }),
+                      let high = bucket.indices.max(by: { bucket[$0] < bucket[$1] }) else { return [] }
+                return low < high ? [bucket[low], bucket[high]] : [bucket[high], bucket[low]]
+            }
         }
         
         var body: some View {
@@ -1996,7 +1979,8 @@ struct StoredEncountersView: View {
                         .foregroundColor(.secondary)
                 }
             }
-            .frame(width: 200, height: 120)
+            .frame(maxWidth: 200)
+            .frame(height: 120)
         }
     }
 }

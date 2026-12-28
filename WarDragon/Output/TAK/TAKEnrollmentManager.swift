@@ -310,11 +310,17 @@ class TAKEnrollmentManager: ObservableObject {
         // Save the identity to keychain
         try saveIdentity(certificate: SecCertificateCopyData(cert) as Data, privateKey: key)
         UserDefaults.standard.set(expiryDate.timeIntervalSince1970, forKey: certExpiryKey)
-        
+
+        // The last certificate in the package is the authority that signed the server
+        if let chain = firstItem[kSecImportItemCertChain as String] as? [SecCertificate],
+           chain.count > 1, let authority = chain.last {
+            try saveTruststoreCertificate(SecCertificateCopyData(authority) as Data)
+        }
+
         // Update state
         certificateInfo = try extractCertificateInfo(cert, expiresAt: expiryDate)
         enrollmentState = .enrolled(expiresAt: expiryDate)
-        
+
         logger.info("✓ P12 certificate imported successfully")
     }
     

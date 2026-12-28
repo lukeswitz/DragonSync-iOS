@@ -203,7 +203,7 @@ struct MessageRow: View, Equatable {
     
     private var spoofDetectionInfo: (isSpoofed: Bool, confidence: Double, reasons: [String])? {
         guard let encounter = currentEncounter,
-              let latest = encounter.signatures.last,
+              let latest = encounter.signatures.max(by: { $0.timestamp < $1.timestamp }),
               latest.isSpoofed else {
             return nil
         }
@@ -851,16 +851,10 @@ struct MessageRow: View, Equatable {
             }()
             
             let flightCoords: [CLLocationCoordinate2D] = {
-                var coords = encounter?.flightPoints.compactMap { point -> CLLocationCoordinate2D? in
-                    let coord = point.coordinate
-                    let lat = coord.latitude
-                    let lon = coord.longitude
-                    guard lat != 0 || lon != 0,
-                          lat >= -90, lat <= 90,
-                          lon >= -180, lon <= 180 else { return nil }
-                    return coord
-                } ?? []
-                
+                var coords = DetectionViewCache.shared.flightPath(for: message.uid).filter { coord in
+                    abs(coord.latitude) <= 90 && abs(coord.longitude) <= 180
+                }
+
                 if let currentCoord = validCoordinate {
                     let isDuplicate = coords.contains { existing in
                         let latDiff = abs(existing.latitude - currentCoord.latitude)
@@ -1447,9 +1441,7 @@ struct MessageRow: View, Equatable {
             NavigationStack {
                 DroneDetailView(
                     message: message,
-                    flightPath: SwiftDataStorageManager.shared
-                        .fetchEncounter(id: message.uid)?.flightPoints
-                        .map { $0.coordinate } ?? [],
+                    flightPath: DetectionViewCache.shared.flightPath(for: message.uid),
                     cotViewModel: cotViewModel
                 )
                 .toolbar {

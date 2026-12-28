@@ -39,12 +39,30 @@ struct WarDragonApp: App {
         SeriesSmoother.selfCheck()
         #endif
 
+        let container = modelContainer
         Task { @MainActor in
             OpenSkyService.shared.cotViewModel = cotVM
             PerfHeartbeat.shared.cotViewModel = cotVM
             PerfHeartbeat.shared.start()
             MainThreadWatchdog.shared.start()
+
+            Self.wireStorage(container, statusVM)
+            if Self.isUsingTemporaryStore && UIApplication.shared.applicationState == .background {
+                Self.isResumePostponed = true
+                BackgroundDiagnostics.shared.log(.lifecycle, "resume postponed", "saved detections are not readable yet")
+            } else {
+                cotVM.resumeAfterUnexpectedExit()
+            }
         }
+    }
+
+    @MainActor static var isResumePostponed = false
+
+    @MainActor
+    private static func wireStorage(_ container: ModelContainer, _ statusVM: StatusViewModel) {
+        SwiftDataStorageManager.shared.modelContext = container.mainContext
+        SwiftDataStorageManager.shared.statusViewModel = statusVM
+        statusVM.modelContext = container.mainContext
     }
     
     // SwiftData model container with recovery
@@ -167,10 +185,6 @@ struct WarDragonApp: App {
                 }
                 .task {
                     shownStoreWarning = Self.storeWarning
-                    // Wire the SwiftData context BEFORE migration / any save path
-                    // runs. ContentView.onAppear used to do this, but BG-launched
-                    // sessions never appear, so saves silently dropped.
-                    await wireSwiftDataContext()
                     await configureOpenSkyService()
                     await performMigrationIfNeeded()
                 }
@@ -189,14 +203,6 @@ struct WarDragonApp: App {
         }
     }
     
-    @MainActor
-    private func wireSwiftDataContext() async {
-        let context = modelContainer.mainContext
-        SwiftDataStorageManager.shared.modelContext = context
-        SwiftDataStorageManager.shared.statusViewModel = statusViewModel
-        statusViewModel.modelContext = context
-    }
-
     @MainActor
     private func configureOpenSkyService() async {
         let context = modelContainer.mainContext
@@ -334,13 +340,6 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     ]
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        
-        // Always reset listening state on app launch
-        // User must explicitly tap "Start" to begin monitoring
-        Task { @MainActor in
-            Settings.shared.isListening = false
-            print("App launch - reset listening state (user must explicitly start)")
-        }
         
         // Clear background monitoring flag on startup
         UserDefaults.standard.set(false, forKey: "BackgroundMonitoringActive")
@@ -515,6 +514,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         }
 
         Task { @MainActor in
+            WarDragonApp.isResumePostponed = false
             ZMQHandler.shared.setBackgroundMode(false)
             
             UserDefaults.standard.set(false, forKey: "BackgroundMonitoringActive")
@@ -558,17 +558,39 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
+                let isInBackground = UIApplication.shared.applicationState == .background
+                if WarDragonApp.isUsingTemporaryStore && isInBackground
+                    && (WarDragonApp.isResumePostponed || !Settings.shared.isListening) {
+                    BackgroundDiagnostics.shared.flush()
+                    task.setTaskCompleted(success: true)
+                    exit(0)
+                }
+
                 BackgroundManager.shared.startBackgroundProcessing()
                 SwiftDataStorageManager.shared.forceSave()
                 BackgroundDiagnostics.shared.flush()
-            }
-            task.setTaskCompleted(success: true)
-            if WarDragonApp.isUsingTemporaryStore
-                && !Settings.shared.isListening
-                && UIApplication.shared.applicationState == .background {
-                exit(0)
+
+                guard isInBackground, Settings.shared.isListening, Settings.shared.enableBackgroundDetection else {
+                    task.setTaskCompleted(success: true)
+                    return
+                }
+                self.keepListeningUntilAudioRuns(task)
             }
         }
+    }
+
+    @MainActor
+    private func keepListeningUntilAudioRuns(_ task: BGTask) {
+        let hold = Task { @MainActor in
+            repeat {
+                try? await Task.sleep(for: .seconds(5))
+            } while !Task.isCancelled && Settings.shared.isListening && !SilentAudioKeepAlive.shared.isRunning
+
+            SwiftDataStorageManager.shared.forceSave()
+            BackgroundDiagnostics.shared.flush()
+            task.setTaskCompleted(success: true)
+        }
+        task.expirationHandler = { hold.cancel() }
     }
 
     func applicationWillTerminate(_ application: UIApplication) {

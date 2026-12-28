@@ -44,19 +44,7 @@ final class StoredDroneEncounter {
     
     // Computed property for compatibility with legacy code
     var flightPath: [FlightPathPoint] {
-        flightPoints.sorted { $0.timestamp < $1.timestamp }.map { point in
-            FlightPathPoint(
-                latitude: point.latitude,
-                longitude: point.longitude,
-                altitude: point.altitude,
-                timestamp: point.timestamp,
-                homeLatitude: point.homeLatitude,
-                homeLongitude: point.homeLongitude,
-                isProximityPoint: point.isProximityPoint,
-                proximityRssi: point.proximityRssi,
-                proximityRadius: point.proximityRadius
-            )
-        }
+        flightPoints.sorted { $0.timestamp < $1.timestamp }.map(\.pathPoint)
     }
     
     // Computed property for signature compatibility
@@ -129,6 +117,13 @@ final class StoredDroneEncounter {
     }
     
     func updateCachedStats() {
+        updateCachedStats(
+            pointCount: modelContext == nil ? 0 : flightPoints.count,
+            maxAltitude: modelContext == nil ? 0 : flightPoints.lazy.filter { !$0.isProximityPoint }.map { $0.altitude }.max() ?? 0
+        )
+    }
+
+    func updateCachedStats(pointCount: Int, maxAltitude: Double) {
         guard modelContext != nil else {
             cachedFlightPointCount = 0
             cachedSignatureCount = 0
@@ -138,9 +133,9 @@ final class StoredDroneEncounter {
             return
         }
         
-        cachedFlightPointCount = flightPoints.count
+        cachedFlightPointCount = pointCount
         cachedSignatureCount = signatures.count
-        cachedMaxAltitude = flightPoints.filter { !$0.isProximityPoint }.lazy.map { $0.altitude }.max() ?? 0
+        cachedMaxAltitude = maxAltitude
         cachedMaxSpeed = signatures.lazy.map { $0.speed }.max() ?? 0
         
         let validRSSI = signatures.lazy.map { $0.rssi }.filter { $0 != 0 }
@@ -392,7 +387,21 @@ final class StoredFlightPoint {
         self.heightReferenceType = heightReferenceType
         self.heightConsistencyScore = heightConsistencyScore
     }
-    
+
+    var pathPoint: FlightPathPoint {
+        FlightPathPoint(
+            latitude: latitude,
+            longitude: longitude,
+            altitude: altitude,
+            timestamp: timestamp,
+            homeLatitude: homeLatitude,
+            homeLongitude: homeLongitude,
+            isProximityPoint: isProximityPoint,
+            proximityRssi: proximityRssi,
+            proximityRadius: proximityRadius
+        )
+    }
+
     var coordinate: CLLocationCoordinate2D {
         CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
     }

@@ -43,6 +43,7 @@ class SwiftDataStorageManager: ObservableObject {
     private var needsSave = false
     private let maxFlightPointsPerEncounter = 1000
     private let flightPointTrimSlack = 100
+    private let maxTrimPerPacket = 1000
 
     private var flightPointLimit: Int {
         guard UserDefaults.standard.object(forKey: "flightPointRetentionLimit") != nil else {
@@ -210,22 +211,196 @@ class SwiftDataStorageManager: ObservableObject {
         }
     }
     
+    private struct TrackState {
+        var pathCount: Int
+        var totalCount: Int
+        var maxAltitude: Double
+        var last: (latitude: Double, longitude: Double, timestamp: TimeInterval)?
+        var proximity: [StoredFlightPoint]?
+        var isComplete = true
+    }
+
+    private struct LiveEncounter {
+        let encounter: StoredDroneEncounter
+        var track: TrackState?
+    }
+
+    private var liveEncounters: [String: LiveEncounter] = [:]
+    private let maxLiveEncounters = 1000
+
+    private var keepsAllFlightPoints: Bool {
+        Settings.shared.keepAllFlightPoints
+    }
+
+    nonisolated static func pathPredicate(for id: String) -> Predicate<StoredFlightPoint> {
+        #Predicate<StoredFlightPoint> {
+            $0.encounter?.id == id && !$0.isProximityPoint && ($0.latitude != 0 || $0.longitude != 0)
+        }
+    }
+
+    private func liveEncounter(_ id: String, in context: ModelContext) -> StoredDroneEncounter? {
+        guard let encounter = liveEncounters[id]?.encounter else { return nil }
+        guard !encounter.isDeleted, encounter.modelContext === context else {
+            liveEncounters.removeValue(forKey: id)
+            return nil
+        }
+        return encounter
+    }
+
+    private func remember(_ encounter: StoredDroneEncounter, track: TrackState? = nil) {
+        if liveEncounters.count >= maxLiveEncounters, liveEncounters[encounter.id] == nil {
+            liveEncounters.removeAll(keepingCapacity: true)
+        }
+        liveEncounters[encounter.id] = LiveEncounter(encounter: encounter, track: track?.isComplete == true ? track : nil)
+    }
+
+    func lastTrackPoint(for id: String) -> CLLocationCoordinate2D? {
+        guard let encounter = fetchEncounter(id: id), let context = modelContext,
+              let last = trackState(for: encounter, context: context).last else { return nil }
+        return CLLocationCoordinate2D(latitude: last.latitude, longitude: last.longitude)
+    }
+
+    func recentPath(for id: String, limit: Int) -> [CLLocationCoordinate2D] {
+        guard let context = modelContext else { return [] }
+        var newest = FetchDescriptor<StoredFlightPoint>(
+            predicate: Self.pathPredicate(for: id),
+            sortBy: [SortDescriptor(\.timestamp, order: .reverse)]
+        )
+        newest.fetchLimit = limit
+        do {
+            return try context.fetch(newest).reversed().map(\.coordinate)
+        } catch {
+            logger.error("Failed to read recent path for \(id): \(error.localizedDescription)")
+            return []
+        }
+    }
+
+    func savedPathSource(for id: String) -> (container: ModelContainer, newest: TimeInterval)? {
+        guard let encounter = fetchEncounter(id: id), let context = modelContext,
+              let last = trackState(for: encounter, context: context).last else { return nil }
+        forceSave()
+        return (context.container, last.timestamp)
+    }
+
+    func proximityPoints(for id: String) -> [StoredFlightPoint] {
+        guard let context = modelContext else { return [] }
+        do {
+            return try context.fetch(FetchDescriptor<StoredFlightPoint>(
+                predicate: #Predicate { $0.encounter?.id == id && $0.isProximityPoint && $0.proximityRssi != nil },
+                sortBy: [SortDescriptor(\.timestamp)]
+            ))
+        } catch {
+            logger.error("Failed to read proximity points for \(id): \(error.localizedDescription)")
+            return []
+        }
+    }
+
+    func fillMissingProximityRadii() {
+        guard let context = modelContext else { return }
+        do {
+            let points = try context.fetch(FetchDescriptor<StoredFlightPoint>(
+                predicate: #Predicate { $0.isProximityPoint && $0.proximityRssi != nil }
+            )).filter { ($0.proximityRadius ?? 0) == 0 }
+            guard !points.isEmpty else { return }
+
+            for point in points {
+                guard let rssi = point.proximityRssi else { continue }
+                point.proximityRadius = max(signatureGenerator.calculateDistance(rssi), 50.0)
+            }
+            forceSave()
+        } catch {
+            logger.error("Failed to fill proximity radii: \(error.localizedDescription)")
+        }
+    }
+
+    private func trackState(for encounter: StoredDroneEncounter, context: ModelContext) -> TrackState {
+        let id = encounter.id
+        if let live = liveEncounters[id], live.encounter === encounter, let known = live.track { return known }
+
+        let path = Self.pathPredicate(for: id)
+        var newest = FetchDescriptor<StoredFlightPoint>(predicate: path, sortBy: [SortDescriptor(\.timestamp, order: .reverse)])
+        newest.fetchLimit = 1
+        var highest = FetchDescriptor<StoredFlightPoint>(predicate: path, sortBy: [SortDescriptor(\.altitude, order: .reverse)])
+        highest.fetchLimit = 1
+
+        do {
+            let last = try context.fetch(newest).first
+            let state = TrackState(
+                pathCount: try context.fetchCount(FetchDescriptor(predicate: path)),
+                totalCount: try context.fetchCount(FetchDescriptor<StoredFlightPoint>(predicate: #Predicate { $0.encounter?.id == id })),
+                maxAltitude: try context.fetch(highest).first?.altitude ?? 0,
+                last: last.map { ($0.latitude, $0.longitude, $0.timestamp) }
+            )
+            remember(encounter, track: state)
+            return state
+        } catch {
+            logger.error("Failed to read track state for \(id): \(error.localizedDescription)")
+            return TrackState(pathCount: 0, totalCount: encounter.cachedFlightPointCount,
+                              maxAltitude: encounter.cachedMaxAltitude, last: nil, isComplete: false)
+        }
+    }
+
+    private func appendPathPoint(_ point: StoredFlightPoint, to encounter: StoredDroneEncounter, context: ModelContext) {
+        var state = trackState(for: encounter, context: context)
+        context.insert(point)
+        point.encounter = encounter
+        state.maxAltitude = state.pathCount == 0 ? point.altitude : max(state.maxAltitude, point.altitude)
+        state.pathCount += 1
+        state.totalCount += 1
+        state.last = (point.latitude, point.longitude, point.timestamp)
+        remember(encounter, track: state)
+        DetectionViewCache.shared.append(point.coordinate, to: encounter)
+    }
+
+    private func replaceProximityPoint(with point: StoredFlightPoint, on encounter: StoredDroneEncounter, context: ModelContext) {
+        var state = trackState(for: encounter, context: context)
+        var existing = (state.proximity ?? proximityPoints(for: encounter.id))
+            .filter { !$0.isDeleted && $0.modelContext != nil }
+        if existing.count >= 3 {
+            let values = existing.compactMap(\.proximityRssi)
+            let weakest = values.min()
+            let strongest = values.max()
+            guard let middle = existing.firstIndex(where: { $0.proximityRssi != weakest && $0.proximityRssi != strongest }) else {
+                state.proximity = existing
+                remember(encounter, track: state)
+                return
+            }
+            context.delete(existing.remove(at: middle))
+            state.totalCount -= 1
+        }
+        context.insert(point)
+        point.encounter = encounter
+        state.totalCount += 1
+        state.proximity = existing + [point]
+        remember(encounter, track: state)
+        encounter.metadata["hasProximityPoints"] = "true"
+    }
+
     private func trimFlightPoints(_ encounter: StoredDroneEncounter, context: ModelContext) {
+        guard !keepsAllFlightPoints else { return }
         let limit = flightPointLimit
-        guard encounter.flightPoints.count > limit + flightPointTrimSlack else { return }
+        var state = trackState(for: encounter, context: context)
+        guard state.pathCount > limit + flightPointTrimSlack else { return }
 
-        let regular = encounter.flightPoints.filter { !$0.isProximityPoint }
-        guard regular.count > limit else { return }
+        let id = encounter.id
+        var oldest = FetchDescriptor<StoredFlightPoint>(
+            predicate: Self.pathPredicate(for: id),
+            sortBy: [SortDescriptor(\.timestamp)]
+        )
+        oldest.fetchLimit = min(state.pathCount - limit, maxTrimPerPacket)
 
-        let doomed = regular.sorted { $0.timestamp < $1.timestamp }
-            .prefix(regular.count - limit)
-        let doomedIds = Set(doomed.map { ObjectIdentifier($0) })
-
-        encounter.flightPoints.removeAll { doomedIds.contains(ObjectIdentifier($0)) }
-        for point in doomed { context.delete(point) }
-        needsSave = true
-
-        logger.info("Trimmed \(doomedIds.count) flight points from \(encounter.id)")
+        do {
+            let doomed = try context.fetch(oldest)
+            for point in doomed { context.delete(point) }
+            state.pathCount -= doomed.count
+            state.totalCount -= doomed.count
+            remember(encounter, track: state)
+            DetectionViewCache.shared.invalidate(id)
+            needsSave = true
+            logger.info("Trimmed \(doomed.count) flight points from \(id)")
+        } catch {
+            logger.error("Failed to trim flight points for \(id): \(error.localizedDescription)")
+        }
     }
 
     private func saveIfNeeded() {
@@ -281,6 +456,7 @@ class SwiftDataStorageManager: ObservableObject {
 
         macToIdCache.removeAll()
         caaToIdCache.removeAll()
+        liveEncounters.removeAll()
         pendingCacheUpdates.removeAll()
         operationMetrics.removeAll()
 
@@ -469,11 +645,10 @@ class SwiftDataStorageManager: ObservableObject {
                 heightConsistencyScore: nil
             )
             
-            let lastValidPoint = encounter.flightPoints.lazy.filter {
-                !($0.latitude == 0 && $0.longitude == 0) && !$0.isProximityPoint
-            }.max { $0.timestamp < $1.timestamp }
-            
-            if let lastPoint = lastValidPoint {
+            if keepsAllFlightPoints {
+                appendPathPoint(newPoint, to: encounter, context: context)
+                didAddPoint = true
+            } else if let lastPoint = trackState(for: encounter, context: context).last {
                 let distance = calculateDistance(
                     from: CLLocationCoordinate2D(latitude: lastPoint.latitude, longitude: lastPoint.longitude),
                     to: CLLocationCoordinate2D(latitude: lat, longitude: lon)
@@ -481,13 +656,11 @@ class SwiftDataStorageManager: ObservableObject {
                 let timeGap = newPoint.timestamp - lastPoint.timestamp
                 
                 if distance > flightPointMinDistance || timeGap > flightPointMinInterval {
-                    encounter.flightPoints.append(newPoint)
+                    appendPathPoint(newPoint, to: encounter, context: context)
                     didAddPoint = true
-                } else {
-                    
                 }
             } else {
-                encounter.flightPoints.append(newPoint)
+                appendPathPoint(newPoint, to: encounter, context: context)
                 didAddPoint = true
             }
 
@@ -518,24 +691,8 @@ class SwiftDataStorageManager: ObservableObject {
                     proximityRadius: nil
                 )
                 
-                let proximityPoints = encounter.flightPoints.filter { $0.isProximityPoint && $0.proximityRssi != nil }
-                
-                if proximityPoints.count < 3 {
-                    encounter.flightPoints.append(proximityPoint)
-                    encounter.metadata["hasProximityPoints"] = "true"
-                } else {
-                    let rssiValues = proximityPoints.compactMap { $0.proximityRssi }
-                    let minRssi = rssiValues.min() ?? Double(rssi)
-                    let maxRssi = rssiValues.max() ?? Double(rssi)
-                    
-                    if let replaceIndex = encounter.flightPoints.firstIndex(where: { point in
-                        point.isProximityPoint && point.proximityRssi != nil &&
-                        point.proximityRssi != minRssi && point.proximityRssi != maxRssi
-                    }) {
-                        encounter.flightPoints[replaceIndex] = proximityPoint
-                    }
-                }
-                
+                replaceProximityPoint(with: proximityPoint, on: encounter, context: context)
+
                 if let viewModel = cotViewModel {
                     var proximityMessage = message
                     proximityMessage.rssi = rssi
@@ -694,8 +851,9 @@ class SwiftDataStorageManager: ObservableObject {
         
         updateMetadata(encounter: encounter, message: message)
         encounter.lastSeen = Date()
-        
-        encounter.updateCachedStats()
+
+        let track = trackState(for: encounter, context: context)
+        encounter.updateCachedStats(pointCount: track.totalCount, maxAltitude: track.maxAltitude)
         
         needsSave = true
         
@@ -768,13 +926,13 @@ class SwiftDataStorageManager: ObservableObject {
     func fetchEncounter(id: String) -> StoredDroneEncounter? {
         return measureOperation("fetchEncounter(\(id))") {
             guard let context = modelContext else { return nil }
-            
+            if let live = liveEncounter(id, in: context) { return live }
+
             let predicate = #Predicate<StoredDroneEncounter> { encounter in
                 encounter.id == id
             }
-            var descriptor = FetchDescriptor(predicate: predicate)
-            descriptor.relationshipKeyPathsForPrefetching = [\.flightPoints, \.signatures]
-            
+            let descriptor = FetchDescriptor(predicate: predicate)
+
             do {
                 let result = try context.fetch(descriptor).first
                 
@@ -784,6 +942,7 @@ class SwiftDataStorageManager: ObservableObject {
                         logger.warning("Fetched encounter \(id) is detached from context")
                         return nil
                     }
+                    remember(encounter)
                 }
                 
                 return result
@@ -906,12 +1065,6 @@ class SwiftDataStorageManager: ObservableObject {
                 let batch = Array(encountersToDelete[batchStart..<batchEnd])
                 
                 for encounter in batch {
-                    // Explicitly clear relationships to avoid faulting during deletion
-                    encounter.flightPoints.removeAll()
-                    encounter.signatures.removeAll()
-                    encounter.homeLocations.removeAll()
-                    encounter.operatorLocations.removeAll()
-                    
                     context.delete(encounter)
                 }
                 
@@ -989,8 +1142,10 @@ class SwiftDataStorageManager: ObservableObject {
         id.replacingOccurrences(of: "drone-", with: "").replacingOccurrences(of: "fpv-", with: "")
     }
 
-    func reloadDoNotTrack() {
+    func reloadAfterRestore() {
         storedDoNotTrack = nil
+        liveEncounters.removeAll()
+        DetectionViewCache.shared.invalidateAll()
     }
 
     private func loadedDoNotTrack() -> Set<String> {
@@ -1096,7 +1251,8 @@ class SwiftDataStorageManager: ObservableObject {
                                  encounter.cachedSignatureCount == 0
                 
                 if needsRepair {
-                    encounter.updateCachedStats()
+                    let track = trackState(for: encounter, context: context)
+                    encounter.updateCachedStats(pointCount: track.totalCount, maxAltitude: track.maxAltitude)
                     repairedCount += 1
                 }
             }
@@ -1458,7 +1614,8 @@ class SwiftDataStorageManager: ObservableObject {
                     
                     totalPointsRemoved += invalidPoints.count
                     encountersAffected += 1
-                    
+
+                    liveEncounters.removeValue(forKey: encounter.id)
                     encounter.updateCachedStats()
                 }
             }

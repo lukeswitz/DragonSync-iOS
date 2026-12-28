@@ -473,52 +473,7 @@ class DroneStorageManager: ObservableObject {
     }
 
     func updateProximityPointsWithCorrectRadius() {
-        let allEncounters = swiftDataManager.fetchAllEncounters()
-        
-        var updateCount = 0
-        
-        for storedEncounter in allEncounters where storedEncounter.metadata["hasProximityPoints"] == "true" {
-            var updatedFlightPoints: [StoredFlightPoint] = []
-            var needsUpdate = false
-            
-            for point in storedEncounter.flightPoints {
-                if point.isProximityPoint {
-                    if let rssi = point.proximityRssi, (point.proximityRadius == nil || point.proximityRadius == 0) {
-                        let generator = DroneSignatureGenerator()
-                        var radius = generator.calculateDistance(rssi)
-                        radius = max(radius, 50.0)
-                        
-                        let updatedPoint = StoredFlightPoint(
-                            latitude: point.latitude,
-                            longitude: point.longitude,
-                            altitude: point.altitude,
-                            timestamp: point.timestamp,
-                            homeLatitude: point.homeLatitude,
-                            homeLongitude: point.homeLongitude,
-                            isProximityPoint: true,
-                            proximityRssi: point.proximityRssi,
-                            proximityRadius: radius
-                        )
-                        updatedFlightPoints.append(updatedPoint)
-                        needsUpdate = true
-                    } else {
-                        updatedFlightPoints.append(point)
-                    }
-                } else {
-                    updatedFlightPoints.append(point)
-                }
-            }
-            
-            if needsUpdate {
-                storedEncounter.flightPoints.removeAll()
-                storedEncounter.flightPoints.append(contentsOf: updatedFlightPoints)
-                updateCount += 1
-            }
-        }
-        
-        if updateCount > 0 {
-            swiftDataManager.forceSave()
-        }
+        swiftDataManager.fillMissingProximityRadii()
     }
     
     func exportToCSV() -> String {

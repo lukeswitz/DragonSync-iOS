@@ -57,15 +57,7 @@ struct TAKConfiguration: Codable, Equatable {
     }
     
     var isValid: Bool {
-        guard !host.isEmpty && port > 0 && port < 65536 else { return false }
-        
-        // For TLS, we need valid enrollment credentials (certificate will be obtained via enrollment)
-        // For TCP/UDP, no certificate is needed
-        if `protocol` == .tls {
-            return enrollmentUsername?.isEmpty == false && enrollmentPassword?.isEmpty == false
-        }
-        
-        return true
+        !host.isEmpty && port > 0 && port < 65536
     }
     
     static func == (lhs: TAKConfiguration, rhs: TAKConfiguration) -> Bool {

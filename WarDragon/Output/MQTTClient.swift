@@ -111,30 +111,28 @@ class MQTTClient: ObservableObject {
         reconnectTask?.cancel()
         reconnectTask = nil
         
-        // Send offline status before disconnecting
-        if state == .connected {
-            let offlineMessage = MQTTStatusMessage(
-                status: "offline",
-                timestamp: ISO8601DateFormatter().string(from: Date()),
-                device: UIDevice.current.name
-            )
-            
-            if let payload = offlineMessage.json {
-                Task {
-                    try? await publish(
-                        topic: configuration.statusTopicPath,
-                        payload: payload,
-                        qos: .atLeastOnce,
-                        retain: true
-                    )
-                }
-            }
-        }
-        
-        // Disconnect MQTT
-        mqtt?.disconnect()
+        let closing = mqtt
         mqtt = nil
-        
+
+        // Send offline status, then give it time to leave before closing the socket
+        let offlineMessage = MQTTStatusMessage(
+            status: "offline",
+            timestamp: ISO8601DateFormatter().string(from: Date()),
+            device: UIDevice.current.name
+        )
+        if state == .connected, let closing, let payload = offlineMessage.json {
+            closing.publish(configuration.statusTopicPath,
+                            withString: String(decoding: payload, as: UTF8.self),
+                            qos: .qos1,
+                            retained: true)
+            Task {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                closing.disconnect()
+            }
+        } else {
+            closing?.disconnect()
+        }
+
         state = .disconnected
         logger.info("Disconnected from MQTT broker")
     }
