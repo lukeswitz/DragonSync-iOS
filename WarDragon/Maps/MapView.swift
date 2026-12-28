@@ -110,7 +110,7 @@ struct MapView: View {
                 }
             } label: {
                 Image(systemName: "map")
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.primary)
                     .font(.caption)
                     .padding(8)
                     .background(.ultraThinMaterial)

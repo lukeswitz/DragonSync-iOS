@@ -9,6 +9,25 @@ import SwiftUI
 import MapKit
 import CoreLocation
 
+private struct MapButtonLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 4) {
+            configuration.icon
+                .frame(height: 16)
+            configuration.title
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+        .font(.caption)
+        .foregroundStyle(Color.primary)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 72)
+        .background(.regularMaterial)
+        .cornerRadius(8)
+    }
+}
+
 struct LiveMapView: View {
     @ObservedObject var cotViewModel: CoTViewModel
     @Environment(\.dismiss) private var dismiss
@@ -537,9 +556,7 @@ struct LiveMapView: View {
             
             VStack {
                 // Top buttons - Fit to View, Flight Path Toggle, and Map Style
-                HStack {
-                    Spacer()
-                    
+                HStack(spacing: 6) {
                     // Show Drones Toggle
                     Button {
                         print("🔴 DEBUG: Drone button TAPPED - Current state: \(showDroneMarkers)")
@@ -547,12 +564,7 @@ struct LiveMapView: View {
                         print("🔴 DEBUG: Drone button state changed to: \(showDroneMarkers)")
                     } label: {
                         Label("Drones", systemImage: showDroneMarkers ? "airplane.circle.fill" : "airplane.circle")
-                            .foregroundStyle(.white)
-                            .font(.caption)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(.ultraThinMaterial)
-                            .cornerRadius(8)
+                            .labelStyle(MapButtonLabelStyle())
                     }
                     .padding(.top)
                     
@@ -563,12 +575,7 @@ struct LiveMapView: View {
                         print("🟠 DEBUG: Flight Path state changed to: \(showFlightPaths)")
                     } label: {
                         Label("Paths", systemImage: showFlightPaths ? "arrow.triangle.turn.up.right.diamond.fill" : "arrow.triangle.turn.up.right.diamond")
-                            .foregroundStyle(.white)
-                            .font(.caption)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(.ultraThinMaterial)
-                            .cornerRadius(8)
+                            .labelStyle(MapButtonLabelStyle())
                     }
                     .padding(.top)
                     
@@ -579,12 +586,7 @@ struct LiveMapView: View {
                         print("🟡 DEBUG: Pilot state changed to: \(showPilotMarkers)")
                     } label: {
                         Label("Pilot", systemImage: showPilotMarkers ? "person.fill" : "person")
-                            .foregroundStyle(.white)
-                            .font(.caption)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(.ultraThinMaterial)
-                            .cornerRadius(8)
+                            .labelStyle(MapButtonLabelStyle())
                     }
                     .padding(.top)
                     
@@ -595,12 +597,7 @@ struct LiveMapView: View {
                         print("🟢 DEBUG: Home state changed to: \(showHomeMarkers)")
                     } label: {
                         Label("Home", systemImage: showHomeMarkers ? "house.fill" : "house")
-                            .foregroundStyle(.white)
-                            .font(.caption)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(.ultraThinMaterial)
-                            .cornerRadius(8)
+                            .labelStyle(MapButtonLabelStyle())
                     }
                     .padding(.top)
                     
@@ -625,29 +622,20 @@ struct LiveMapView: View {
                         }
                     } label: {
                         Label("Map", systemImage: "map")
-                            .foregroundStyle(.white)
-                            .font(.caption)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(.ultraThinMaterial)
-                            .cornerRadius(8)
+                            .labelStyle(MapButtonLabelStyle())
                     }
                     .padding(.top)
                     
                     // Fit to View button
                     Button(action: resetMapView) {
                         Label("Fit", systemImage: "arrow.up.left.and.arrow.down.right")
-                            .foregroundStyle(.white)
-                            .font(.caption)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(.ultraThinMaterial)
-                            .cornerRadius(8)
+                            .labelStyle(MapButtonLabelStyle())
                     }
                     .padding(.top)
-                    .padding(.trailing)
                 }
-                
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+
                 Spacer()
                 let droneCount = uniqueDrones.count
                 let aircraftCount = cotViewModel.aircraftTracks.count

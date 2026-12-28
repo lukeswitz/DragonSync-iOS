@@ -553,6 +553,7 @@ def scenario_health(uptime_s):
 
 def scenario_status_json():
     return {
+        "timestamp": time.time(),
         "serial_number": "wardragon-test-0001",
         "gps_data": {
             "latitude": 37.7749,

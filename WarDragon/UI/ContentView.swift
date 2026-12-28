@@ -283,83 +283,81 @@ struct ContentView: View {
     private var detectionContent: some View {
         switch detectionMode {
         case .drones:
-            VStack(spacing: 0) {
-                // Stats overview - NO SCROLLING NEEDED!
-                if !cotViewModel.parsedMessages.isEmpty {
-                    DetectionsStatsView(
-                        cotViewModel: cotViewModel,
-                        detectionMode: detectionMode
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-                    
-                    Divider()
-                }
-                
-                droneListContent
-            }
+            droneListContent
         case .aircraft:
             VStack(spacing: 0) {
                 // Stats overview - NO SCROLLING NEEDED!
                 if !cotViewModel.aircraftTracks.isEmpty {
-                    DetectionsStatsView(
-                        cotViewModel: cotViewModel,
-                        detectionMode: detectionMode
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-                    
+                    statsOverview
+
                     Divider()
                 }
-                
+
                 AircraftListView(cotViewModel: cotViewModel)
             }
         case .both:
-            VStack(spacing: 0) {
-                // Stats overview - NO SCROLLING NEEDED!
-                if hasDrones || hasAircraft {
-                    DetectionsStatsView(
-                        cotViewModel: cotViewModel,
-                        detectionMode: detectionMode
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-                    
-                    Divider()
-                }
-                
-                bothDetectionsList
-            }
+            bothDetectionsList
         }
     }
-    
+
+    private var statsOverview: some View {
+        DetectionsStatsView(
+            cotViewModel: cotViewModel,
+            detectionMode: detectionMode
+        )
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func overviewSection(showAircraft: Bool) -> some View {
+        Section {
+            if hasDrones || hasAircraft {
+                statsOverview
+            }
+            unifiedMapView(showAircraft: showAircraft)
+                .padding(.vertical, 4)
+        }
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+
     private var bothDetectionsList: some View {
         GeometryReader { geo in
             if useSideBySideMapList(for: geo.size) {
-                HStack(spacing: 0) {
-                    unifiedMapView(showAircraft: true)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.vertical, 4)
-                        .padding(.leading, 4)
-                        .layoutPriority(0)
+                VStack(spacing: 0) {
+                    if hasDrones || hasAircraft {
+                        statsOverview
 
-                    Divider()
+                        Divider()
+                    }
 
-                    bothList
-                        .frame(minWidth: 340, idealWidth: 420, maxWidth: 520)
-                        .layoutPriority(1)
+                    HStack(spacing: 0) {
+                        unifiedMapView(showAircraft: true)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .padding(.vertical, 4)
+                            .padding(.leading, 4)
+                            .layoutPriority(0)
+
+                        Divider()
+
+                        bothList(includesOverview: false)
+                            .frame(minWidth: 340, idealWidth: 420, maxWidth: 520)
+                            .layoutPriority(1)
+                    }
                 }
             } else {
-                VStack(spacing: 0) {
-                    unifiedMapView(showAircraft: true)
-                        .frame(height: mapHeight)
-                        .padding(.vertical, 4)
-
-                    bothList
-                }
+                bothList(includesOverview: true)
+                    .listStyle(.inset)
             }
         }
     }
 
-    private var bothList: some View {
+    private func bothList(includesOverview: Bool) -> some View {
         List {
+            if includesOverview {
+                overviewSection(showAircraft: true)
+            }
+
             if hasDrones {
                 Section("Drones (\(cotViewModel.parsedMessages.count))") {
                     ForEach(cotViewModel.parsedMessages) { item in
@@ -538,16 +536,7 @@ struct ContentView: View {
     
     // MARK: - Helper Properties
     
-    /// Dynamically adjust map height for iPad landscape to ensure list is scrollable
-    private var mapHeight: CGFloat {
-        #if targetEnvironment(macCatalyst)
-        return 200
-        #else
-        // On iPad-landscape we render map+list side-by-side, so height is
-        // driven by the container, not this constant. Vertical layouts only.
-        return 320
-        #endif
-    }
+    private let statsOverviewHeight: CGFloat = 340
 
     /// True when we should render map and list side-by-side instead of stacked.
     /// Decision is geometry-driven so it reacts to rotation, split-view, and
@@ -559,7 +548,7 @@ struct ContentView: View {
         // Wider than tall AND wide enough to fit both panes comfortably.
         // 900pt threshold filters out iPhone-Plus landscape (~736pt) and
         // narrow Stage-Manager iPad windows.
-        return size.width > size.height && size.width >= 900
+        return size.width > size.height - statsOverviewHeight && size.width >= 900
         #endif
     }
     
@@ -644,27 +633,27 @@ struct ContentView: View {
             GeometryReader { geo in
                 Group {
                     if useSideBySideMapList(for: geo.size) {
-                        HStack(spacing: 0) {
-                            unifiedMapView(showAircraft: false)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .padding(.vertical, 4)
-                                .padding(.leading, 4)
-                                .layoutPriority(0)
+                        VStack(spacing: 0) {
+                            statsOverview
 
                             Divider()
 
-                            droneOnlyList
-                                .frame(minWidth: 340, idealWidth: 420, maxWidth: 520)
-                                .layoutPriority(1)
+                            HStack(spacing: 0) {
+                                unifiedMapView(showAircraft: false)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .padding(.vertical, 4)
+                                    .padding(.leading, 4)
+                                    .layoutPriority(0)
+
+                                Divider()
+
+                                droneOnlyList(includesOverview: false)
+                                    .frame(minWidth: 340, idealWidth: 420, maxWidth: 520)
+                                    .layoutPriority(1)
+                            }
                         }
                     } else {
-                        VStack(spacing: 0) {
-                            unifiedMapView(showAircraft: false)
-                                .frame(height: mapHeight)
-                                .padding(.vertical, 4)
-
-                            droneOnlyList
-                        }
+                        droneOnlyList(includesOverview: true)
                     }
                 }
                 .onChange(of: cotViewModel.parsedMessages) { oldMessages, newMessages in
@@ -673,8 +662,10 @@ struct ContentView: View {
                             if !oldMessages.contains(where: { $0.id == latest.id }) {
                                 latestMessage = latest
                                 showAlert = false
-                                withAnimation {
-                                    proxy.scrollTo(latest.id, anchor: .bottom)
+                                if useSideBySideMapList(for: geo.size) {
+                                    withAnimation {
+                                        proxy.scrollTo(latest.id, anchor: .bottom)
+                                    }
                                 }
                             }
                         }
@@ -684,8 +675,12 @@ struct ContentView: View {
         }
     }
 
-    private var droneOnlyList: some View {
+    private func droneOnlyList(includesOverview: Bool) -> some View {
         List {
+            if includesOverview {
+                overviewSection(showAircraft: false)
+            }
+
             Section {
                 ForEach(cotViewModel.parsedMessages) { item in
                     MessageRow(
@@ -1143,7 +1138,7 @@ private struct LiveMapPreview: View {
                         }
                     } label: {
                         Image(systemName: showDroneMarkers ? "airplane.circle.fill" : "airplane.circle")
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.primary)
                             .font(.caption)
                             .padding(8)
                             .background(.ultraThinMaterial)
@@ -1157,7 +1152,7 @@ private struct LiveMapPreview: View {
                         }
                     } label: {
                         Image(systemName: showFlightPaths ? "arrow.triangle.turn.up.right.diamond.fill" : "arrow.triangle.turn.up.right.diamond")
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.primary)
                             .font(.caption)
                             .padding(8)
                             .background(.ultraThinMaterial)
@@ -1171,7 +1166,7 @@ private struct LiveMapPreview: View {
                         }
                     } label: {
                         Image(systemName: showPilotMarkers ? "person.fill" : "person")
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.primary)
                             .font(.caption)
                             .padding(8)
                             .background(.ultraThinMaterial)
@@ -1185,7 +1180,7 @@ private struct LiveMapPreview: View {
                         }
                     } label: {
                         Image(systemName: showHomeMarkers ? "house.fill" : "house")
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.primary)
                             .font(.caption)
                             .padding(8)
                             .background(.ultraThinMaterial)
@@ -1199,7 +1194,7 @@ private struct LiveMapPreview: View {
                         }
                     } label: {
                         Image(systemName: "scope")
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.primary)
                             .font(.caption)
                             .padding(8)
                             .background(.ultraThinMaterial)
@@ -1229,7 +1224,7 @@ private struct LiveMapPreview: View {
                         }
                     } label: {
                         Image(systemName: "map")
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.primary)
                             .font(.caption)
                             .padding(8)
                             .background(.ultraThinMaterial)

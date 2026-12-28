@@ -960,7 +960,6 @@ struct StoredEncountersView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
-                            .foregroundStyle(.white)
                     }
                 }
             }

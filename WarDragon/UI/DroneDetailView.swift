@@ -179,7 +179,7 @@ struct DroneDetailView: View {
                     }
                 } label: {
                     Image(systemName: "map")
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.primary)
                         .font(.caption)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
@@ -192,7 +192,7 @@ struct DroneDetailView: View {
                         showAllLocations.toggle()
                     } label: {
                         Text(showAllLocations ? "Drone Only" : "Show All")
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.primary)
                             .font(.caption)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
@@ -204,7 +204,7 @@ struct DroneDetailView: View {
                         showFlightPath.toggle()
                     } label: {
                         Label(showFlightPath ? "Hide Path" : "Show Path", systemImage: showFlightPath ? "eye.slash" : "eye")
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.primary)
                             .font(.caption)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
