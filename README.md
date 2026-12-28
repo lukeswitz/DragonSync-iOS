@@ -2,21 +2,25 @@
 
 # DragonSync iOS
 
-  [![Join TestFlight Beta](https://img.shields.io/badge/TestFlight-Join-blue.svg?style=f&logo=apple)](https://testflight.apple.com/join/1PGR3fyX)
-  [![MobSF](https://github.com/Root-Down-Digital/DragonSync-iOS/actions/workflows/mobsf.yml/badge.svg)](https://github.com/Root-Down-Digital/DragonSync-iOS/actions/workflows/mobsf.yml)
-  [![Latest Release](https://img.shields.io/github/v/release/Root-Down-Digital/DragonSync-iOS?label=Version)](https://github.com/Root-Down-Digital/DragonSync-iOS/releases/latest)
+  [![Join TestFlight Beta](https://img.shields.io/badge/TestFlight-Join-blue.svg?style=f&logo=apple)](https://testflight.apple.com/join/1PGR3fyX) [![Latest Release](https://img.shields.io/github/v/release/Root-Down-Digital/DragonSync-iOS?label=Version)](https://github.com/Root-Down-Digital/DragonSync-iOS/releases/latest)
 
   <img src="https://github.com/user-attachments/assets/d21ab909-7dba-4b42-8996-a741248e9223" width="70%" alt="DragonSync Logo">
 
-**Professional drone and aircraft detection for iOS/macOS** 
+
+**Professional drone and aircraft detection and analysis for iOS/macOS** 
 
 Remote/Drone ID • ADS-B • FPV Detection • Encrypted Drone ID • Spoofing & Randomization Sniffers
+
+
 
 Works with the WarDragon Pro out of the box
 
 [Get Started](#installation) • [What It Detects](#what-it-detects) • [In-Action](#in-action) • [Integrations](#integrations) • [Legal](#legal-disclaimer)
 
 </div>
+
+> [!NOTE]
+> Due to time and monetary constraints, TestFlight build has expired. The ESP32 firmware works as a standalone RID detector. Open an issue if you’d like to see this project back in development. And if you find my work useful, please consider buying me a coffee to support it going forward. 
 
 ---
 
