@@ -3,20 +3,20 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 71;
+	objectVersion = 77;
 	objects = {
 
 /* Begin PBXBuildFile section */
 		17BA298055DC22643287FD01C18146E2 /* Poller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1784B87FA940857855AEC8EEAC0AE35A /* Poller.swift */; };
-		32626569919965A54478065BB6D582D8 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 384DDA2CB25005BD6479B5987C619DD4 /* Foundation.framework */; };
 		351DB76377261744123EB44D60846AB6 /* Pods-WarDragon-umbrella.h in Headers */ = {isa = PBXBuildFile; fileRef = 724C4083B85E0C01EEA0C0323FB10287 /* Pods-WarDragon-umbrella.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		40DB5688C04E9972B63C6536C082B854 /* Socket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33D9B7B0E390971B44AEE7463E5A2F12 /* Socket.swift */; };
 		411E6C8A7FF3DACEEA1DCF69EA9CA20A /* SocketEvents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 791FC79363C9F2AFF391C6BD5C937BE4 /* SocketEvents.swift */; };
-		448943D059504F0A8FA21B89EFED0D41 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 384DDA2CB25005BD6479B5987C619DD4 /* Foundation.framework */; };
+		5DBDE81803B2DEE2C00E63FD9E33C2B9 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2CB74A84DF62E0DBFFA4715EF79E08A1 /* Foundation.framework */; };
 		68467D97416503F54872547C0772A661 /* SwiftyZeroMQ5-dummy.m in Sources */ = {isa = PBXBuildFile; fileRef = 1A8EA7573FE81F2BE774A08EA380CD4A /* SwiftyZeroMQ5-dummy.m */; };
 		69923B909081C2B010BA51568BB39CBE /* Context.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AAF7FBD9B2949C502B55CE26E230928 /* Context.swift */; };
 		6EEE897F16B82DC2A4AB6F483DC62209 /* ZeroMQError.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA7001C33B3C60EBA9144FFCC1FECAAF /* ZeroMQError.swift */; };
 		87D73C97B1F0A20903425DF1D46ACB1D /* SocketType.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B92FEF0BC283EAC4BA52479F45F7EC2 /* SocketType.swift */; };
+		C39F5174A762F75D4E0E6BDEA72C932B /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2CB74A84DF62E0DBFFA4715EF79E08A1 /* Foundation.framework */; };
 		CD119D2F16D9825815859BA92A7BD1DF /* Pods-WarDragon-dummy.m in Sources */ = {isa = PBXBuildFile; fileRef = 4A98243F4D4DCABE4A9AC77C7EF5751C /* Pods-WarDragon-dummy.m */; };
 		CDF24CAEAA68B03A4F5B3BFF3C36284C /* zmq.h in Headers */ = {isa = PBXBuildFile; fileRef = EF360BD44A17BFB88FB8F825FB7BCA85 /* zmq.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		DE5D95FC0A4D59D9689AF20659F317AA /* SwiftyZeroMQ.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08AEE96C3A2747581714C86BF47456CF /* SwiftyZeroMQ.swift */; };
@@ -40,13 +40,13 @@
 		1784B87FA940857855AEC8EEAC0AE35A /* Poller.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Poller.swift; path = Sources/Poller.swift; sourceTree = "<group>"; };
 		1A8EA7573FE81F2BE774A08EA380CD4A /* SwiftyZeroMQ5-dummy.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = "SwiftyZeroMQ5-dummy.m"; sourceTree = "<group>"; };
 		1EAE20563D1040C1725ADF4817A89E62 /* SwiftyZeroMQ5.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; path = SwiftyZeroMQ5.debug.xcconfig; sourceTree = "<group>"; };
-		20946BEF7C2B1DD614A5FF602B4B991A /* SwiftyZeroMQ5.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = SwiftyZeroMQ5.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		20946BEF7C2B1DD614A5FF602B4B991A /* SwiftyZeroMQ5 */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; name = SwiftyZeroMQ5; path = SwiftyZeroMQ5.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		2203B495AF75BCB5811AA4827AAA7B5C /* Pods-WarDragon-acknowledgements.markdown */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text; path = "Pods-WarDragon-acknowledgements.markdown"; sourceTree = "<group>"; };
 		277A53C93AA048369D133B2836E8CBC1 /* SwiftyZeroMQ5.modulemap */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.module; path = SwiftyZeroMQ5.modulemap; sourceTree = "<group>"; };
 		2B92FEF0BC283EAC4BA52479F45F7EC2 /* SocketType.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SocketType.swift; path = Sources/SocketType.swift; sourceTree = "<group>"; };
+		2CB74A84DF62E0DBFFA4715EF79E08A1 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		33D9B7B0E390971B44AEE7463E5A2F12 /* Socket.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Socket.swift; path = Sources/Socket.swift; sourceTree = "<group>"; };
-		384DDA2CB25005BD6479B5987C619DD4 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
-		44002ACA47BD111A79D310E06B497F7A /* Pods_WarDragon.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_WarDragon.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		44002ACA47BD111A79D310E06B497F7A /* Pods-WarDragon */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; name = "Pods-WarDragon"; path = Pods_WarDragon.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		4A98243F4D4DCABE4A9AC77C7EF5751C /* Pods-WarDragon-dummy.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; path = "Pods-WarDragon-dummy.m"; sourceTree = "<group>"; };
 		4EE50B1C1B9207373F49919E9426D622 /* Pods-WarDragon-Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = "Pods-WarDragon-Info.plist"; sourceTree = "<group>"; };
 		689D24486ABB53FF9F8E7617A7049117 /* SocketSendRecvOption.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SocketSendRecvOption.swift; path = Sources/SocketSendRecvOption.swift; sourceTree = "<group>"; };
@@ -59,7 +59,7 @@
 		9659FC05E8F88249362DECD095159C04 /* Pods-WarDragon.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; path = "Pods-WarDragon.release.xcconfig"; sourceTree = "<group>"; };
 		96DD534F717C34D0B7E407EC58D12F13 /* Pods-WarDragon-acknowledgements.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = "Pods-WarDragon-acknowledgements.plist"; sourceTree = "<group>"; };
 		977EB457360078DEA4FED75D16DB3015 /* libzmq-ios.a */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = archive.ar; name = "libzmq-ios.a"; path = "Libraries/libzmq-ios.a"; sourceTree = "<group>"; };
-		9D940727FF8FB9C785EB98E56350EF41 /* Podfile */ = {isa = PBXFileReference; explicitFileType = text.script.ruby; includeInIndex = 1; indentWidth = 2; name = Podfile; path = ../Podfile; sourceTree = SOURCE_ROOT; tabWidth = 2; xcLanguageSpecificationIdentifier = xcode.lang.ruby; };
+		9D940727FF8FB9C785EB98E56350EF41 /* Podfile */ = {isa = PBXFileReference; explicitFileType = text.script.ruby; includeInIndex = 1; indentWidth = 2; lastKnownFileType = text; name = Podfile; path = ../Podfile; sourceTree = SOURCE_ROOT; tabWidth = 2; xcLanguageSpecificationIdentifier = xcode.lang.ruby; };
 		A36AB1037A667753242B3CB565D38BD8 /* Pods-WarDragon.modulemap */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.module; path = "Pods-WarDragon.modulemap"; sourceTree = "<group>"; };
 		AA7001C33B3C60EBA9144FFCC1FECAAF /* ZeroMQError.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ZeroMQError.swift; path = Sources/ZeroMQError.swift; sourceTree = "<group>"; };
 		BAA46219D960FCB95963F01EDF564C25 /* SwiftyZeroMQ.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; name = SwiftyZeroMQ.h; path = Sources/SwiftyZeroMQ.h; sourceTree = "<group>"; };
@@ -74,7 +74,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				32626569919965A54478065BB6D582D8 /* Foundation.framework in Frameworks */,
+				C39F5174A762F75D4E0E6BDEA72C932B /* Foundation.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -82,7 +82,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				448943D059504F0A8FA21B89EFED0D41 /* Foundation.framework in Frameworks */,
+				5DBDE81803B2DEE2C00E63FD9E33C2B9 /* Foundation.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -92,8 +92,8 @@
 		0C535F99E8ACAEED31939BDC66AF0987 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				44002ACA47BD111A79D310E06B497F7A /* Pods_WarDragon.framework */,
-				20946BEF7C2B1DD614A5FF602B4B991A /* SwiftyZeroMQ5.framework */,
+				44002ACA47BD111A79D310E06B497F7A /* Pods-WarDragon */,
+				20946BEF7C2B1DD614A5FF602B4B991A /* SwiftyZeroMQ5 */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -112,6 +112,14 @@
 				977EB457360078DEA4FED75D16DB3015 /* libzmq-ios.a */,
 			);
 			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		7AECBA61365544F357B06DE1C8710425 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				2CB74A84DF62E0DBFFA4715EF79E08A1 /* Foundation.framework */,
+			);
+			name = iOS;
 			sourceTree = "<group>";
 		};
 		7F1BD14ED6E3185181BFB58BF463E347 /* Targets Support Files */ = {
@@ -168,17 +176,9 @@
 		D210D550F4EA176C3123ED886F8F87F5 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
-				E4801F62A6B08CD9B5410329F1A18FDE /* iOS */,
+				7AECBA61365544F357B06DE1C8710425 /* iOS */,
 			);
 			name = Frameworks;
-			sourceTree = "<group>";
-		};
-		E4801F62A6B08CD9B5410329F1A18FDE /* iOS */ = {
-			isa = PBXGroup;
-			children = (
-				384DDA2CB25005BD6479B5987C619DD4 /* Foundation.framework */,
-			);
-			name = iOS;
 			sourceTree = "<group>";
 		};
 		F184268319D7EA8740D90D353E304D90 /* SwiftyZeroMQ5 */ = {
@@ -197,6 +197,7 @@
 				5849544D4A0DFA243DCAF6CFE1935CCD /* Frameworks */,
 				BDDB4D544B24EEC8590445B30528B6CD /* Support Files */,
 			);
+			name = SwiftyZeroMQ5;
 			path = SwiftyZeroMQ5;
 			sourceTree = "<group>";
 		};
@@ -240,7 +241,7 @@
 			);
 			name = "Pods-WarDragon";
 			productName = Pods_WarDragon;
-			productReference = 44002ACA47BD111A79D310E06B497F7A /* Pods_WarDragon.framework */;
+			productReference = 44002ACA47BD111A79D310E06B497F7A /* Pods-WarDragon */;
 			productType = "com.apple.product-type.framework";
 		};
 		B8831E0B7B8805682CC71ADAB8878105 /* SwiftyZeroMQ5 */ = {
@@ -258,7 +259,7 @@
 			);
 			name = SwiftyZeroMQ5;
 			productName = SwiftyZeroMQ5;
-			productReference = 20946BEF7C2B1DD614A5FF602B4B991A /* SwiftyZeroMQ5.framework */;
+			productReference = 20946BEF7C2B1DD614A5FF602B4B991A /* SwiftyZeroMQ5 */;
 			productType = "com.apple.product-type.framework";
 		};
 /* End PBXNativeTarget section */
@@ -267,9 +268,8 @@
 		BFDFE7DC352907FC980B868725387E98 /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
-				BuildIndependentTargetsInParallel = YES;
 				LastSwiftUpdateCheck = 1600;
-				LastUpgradeCheck = 2620;
+				LastUpgradeCheck = 1600;
 			};
 			buildConfigurationList = 4821239608C13582E20E6DA73FD5F1F9 /* Build configuration list for PBXProject "Pods" */;
 			compatibilityVersion = "Xcode 16.0";
@@ -280,6 +280,8 @@
 				en,
 			);
 			mainGroup = CF1408CF629C7361332E53B88F7BD30C;
+			minimizedProjectReferenceProxies = 0;
+			preferredProjectObjectVersion = 100;
 			productRefGroup = 0C535F99E8ACAEED31939BDC66AF0987 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -349,26 +351,27 @@
 			baseConfigurationReference = 8695E5DF17D0CB8AAB3A8CE82850AAB7 /* SwiftyZeroMQ5.release.xcconfig */;
 			buildSettings = {
 				CLANG_ENABLE_OBJC_WEAK = NO;
-				CODE_SIGN_IDENTITY = "";
+				"CODE_SIGN_IDENTITY[sdk=appletvos*]" = "";
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "";
+				"CODE_SIGN_IDENTITY[sdk=watchos*]" = "";
 				CURRENT_PROJECT_VERSION = 1;
 				DEFINES_MODULE = YES;
 				DYLIB_COMPATIBILITY_VERSION = 1;
 				DYLIB_CURRENT_VERSION = 1;
 				DYLIB_INSTALL_NAME_BASE = "@rpath";
-				ENABLE_MODULE_VERIFIER = YES;
+				ENABLE_MODULE_VERIFIER = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_PREFIX_HEADER = "Target Support Files/SwiftyZeroMQ5/SwiftyZeroMQ5-prefix.pch";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Target Support Files/SwiftyZeroMQ5/SwiftyZeroMQ5-Info.plist";
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
-				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
 				MODULEMAP_FILE = "Target Support Files/SwiftyZeroMQ5/SwiftyZeroMQ5.modulemap";
-				MODULE_VERIFIER_SUPPORTED_LANGUAGE_STANDARDS = "gnu11 gnu++14";
 				PRODUCT_MODULE_NAME = SwiftyZeroMQ5;
 				PRODUCT_NAME = SwiftyZeroMQ5;
 				SDKROOT = iphoneos;
@@ -383,7 +386,7 @@
 			};
 			name = Release;
 		};
-		2B9E26EAE2CD392AD762421F663075A1 /* Debug */ = {
+		8C9963745FD01B6B3EF95F9CE58D9F10 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -418,7 +421,6 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -437,12 +439,12 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				STRIP_INSTALLED_PRODUCT = NO;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
@@ -450,45 +452,7 @@
 			};
 			name = Debug;
 		};
-		4F4F081D2D985A7186459BFC243DCD53 /* Release */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = 9659FC05E8F88249362DECD095159C04 /* Pods-WarDragon.release.xcconfig */;
-			buildSettings = {
-				CLANG_ENABLE_OBJC_WEAK = NO;
-				CODE_SIGN_IDENTITY = "";
-				CURRENT_PROJECT_VERSION = 1;
-				DEFINES_MODULE = YES;
-				DYLIB_COMPATIBILITY_VERSION = 1;
-				DYLIB_CURRENT_VERSION = 1;
-				DYLIB_INSTALL_NAME_BASE = "@rpath";
-				ENABLE_MODULE_VERIFIER = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				INFOPLIST_FILE = "Target Support Files/Pods-WarDragon/Pods-WarDragon-Info.plist";
-				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
-				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@loader_path/Frameworks",
-				);
-				MACH_O_TYPE = staticlib;
-				MODULEMAP_FILE = "Target Support Files/Pods-WarDragon/Pods-WarDragon.modulemap";
-				MODULE_VERIFIER_SUPPORTED_LANGUAGE_STANDARDS = "gnu11 gnu++14";
-				OTHER_LDFLAGS = "";
-				OTHER_LIBTOOLFLAGS = "";
-				PODS_ROOT = "$(SRCROOT)";
-				PRODUCT_BUNDLE_IDENTIFIER = "org.cocoapods.${PRODUCT_NAME:rfc1034identifier}";
-				PRODUCT_NAME = "$(TARGET_NAME:c99extidentifier)";
-				SDKROOT = iphoneos;
-				SKIP_INSTALL = YES;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				VALIDATE_PRODUCT = YES;
-				VERSIONING_SYSTEM = "apple-generic";
-				VERSION_INFO_PREFIX = "";
-			};
-			name = Release;
-		};
-		63FAF33E1C55B71A5F5A8B3CC8749F99 /* Release */ = {
+		B9F3557045385CA606F5AF548D58B58A /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -523,7 +487,6 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -539,11 +502,11 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				STRIP_INSTALLED_PRODUCT = NO;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.0;
@@ -551,68 +514,32 @@
 			};
 			name = Release;
 		};
-		A744EC43BB4D283F67195F87E167B1C7 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = DD02F527FAEDB5CF421C8A78B423739A /* Pods-WarDragon.debug.xcconfig */;
-			buildSettings = {
-				CLANG_ENABLE_OBJC_WEAK = NO;
-				CODE_SIGN_IDENTITY = "";
-				CURRENT_PROJECT_VERSION = 1;
-				DEFINES_MODULE = YES;
-				DYLIB_COMPATIBILITY_VERSION = 1;
-				DYLIB_CURRENT_VERSION = 1;
-				DYLIB_INSTALL_NAME_BASE = "@rpath";
-				ENABLE_MODULE_VERIFIER = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				INFOPLIST_FILE = "Target Support Files/Pods-WarDragon/Pods-WarDragon-Info.plist";
-				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
-				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@loader_path/Frameworks",
-				);
-				MACH_O_TYPE = staticlib;
-				MODULEMAP_FILE = "Target Support Files/Pods-WarDragon/Pods-WarDragon.modulemap";
-				MODULE_VERIFIER_SUPPORTED_LANGUAGE_STANDARDS = "gnu11 gnu++14";
-				OTHER_LDFLAGS = "";
-				OTHER_LIBTOOLFLAGS = "";
-				PODS_ROOT = "$(SRCROOT)";
-				PRODUCT_BUNDLE_IDENTIFIER = "org.cocoapods.${PRODUCT_NAME:rfc1034identifier}";
-				PRODUCT_NAME = "$(TARGET_NAME:c99extidentifier)";
-				SDKROOT = iphoneos;
-				SKIP_INSTALL = YES;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				VERSIONING_SYSTEM = "apple-generic";
-				VERSION_INFO_PREFIX = "";
-			};
-			name = Debug;
-		};
 		E8FF00EAF46D8F8E5F9532D1C0D7C075 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 1EAE20563D1040C1725ADF4817A89E62 /* SwiftyZeroMQ5.debug.xcconfig */;
 			buildSettings = {
 				CLANG_ENABLE_OBJC_WEAK = NO;
-				CODE_SIGN_IDENTITY = "";
+				"CODE_SIGN_IDENTITY[sdk=appletvos*]" = "";
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "";
+				"CODE_SIGN_IDENTITY[sdk=watchos*]" = "";
 				CURRENT_PROJECT_VERSION = 1;
 				DEFINES_MODULE = YES;
 				DYLIB_COMPATIBILITY_VERSION = 1;
 				DYLIB_CURRENT_VERSION = 1;
 				DYLIB_INSTALL_NAME_BASE = "@rpath";
-				ENABLE_MODULE_VERIFIER = YES;
+				ENABLE_MODULE_VERIFIER = NO;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_PREFIX_HEADER = "Target Support Files/SwiftyZeroMQ5/SwiftyZeroMQ5-prefix.pch";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Target Support Files/SwiftyZeroMQ5/SwiftyZeroMQ5-Info.plist";
 				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
-				IPHONEOS_DEPLOYMENT_TARGET = 12.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
 				MODULEMAP_FILE = "Target Support Files/SwiftyZeroMQ5/SwiftyZeroMQ5.modulemap";
-				MODULE_VERIFIER_SUPPORTED_LANGUAGE_STANDARDS = "gnu11 gnu++14";
 				PRODUCT_MODULE_NAME = SwiftyZeroMQ5;
 				PRODUCT_NAME = SwiftyZeroMQ5;
 				SDKROOT = iphoneos;
@@ -626,14 +553,93 @@
 			};
 			name = Debug;
 		};
+		F59D8055FDC97BA1A308545AB2C9B9DB /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = DD02F527FAEDB5CF421C8A78B423739A /* Pods-WarDragon.debug.xcconfig */;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = NO;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				"CODE_SIGN_IDENTITY[sdk=appletvos*]" = "";
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "";
+				"CODE_SIGN_IDENTITY[sdk=watchos*]" = "";
+				CURRENT_PROJECT_VERSION = 1;
+				DEFINES_MODULE = YES;
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				ENABLE_MODULE_VERIFIER = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = "Target Support Files/Pods-WarDragon/Pods-WarDragon-Info.plist";
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MACH_O_TYPE = staticlib;
+				MODULEMAP_FILE = "Target Support Files/Pods-WarDragon/Pods-WarDragon.modulemap";
+				OTHER_LDFLAGS = "";
+				OTHER_LIBTOOLFLAGS = "";
+				PODS_ROOT = "$(SRCROOT)";
+				PRODUCT_BUNDLE_IDENTIFIER = "org.cocoapods.${PRODUCT_NAME:rfc1034identifier}";
+				PRODUCT_NAME = "$(TARGET_NAME:c99extidentifier)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VERSIONING_SYSTEM = "apple-generic";
+				VERSION_INFO_PREFIX = "";
+			};
+			name = Debug;
+		};
+		FF11C301917DAF7B1BF179852A2C1B7F /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9659FC05E8F88249362DECD095159C04 /* Pods-WarDragon.release.xcconfig */;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = NO;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				"CODE_SIGN_IDENTITY[sdk=appletvos*]" = "";
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "";
+				"CODE_SIGN_IDENTITY[sdk=watchos*]" = "";
+				CURRENT_PROJECT_VERSION = 1;
+				DEFINES_MODULE = YES;
+				DYLIB_COMPATIBILITY_VERSION = 1;
+				DYLIB_CURRENT_VERSION = 1;
+				DYLIB_INSTALL_NAME_BASE = "@rpath";
+				ENABLE_MODULE_VERIFIER = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				INFOPLIST_FILE = "Target Support Files/Pods-WarDragon/Pods-WarDragon-Info.plist";
+				INSTALL_PATH = "$(LOCAL_LIBRARY_DIR)/Frameworks";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				MACH_O_TYPE = staticlib;
+				MODULEMAP_FILE = "Target Support Files/Pods-WarDragon/Pods-WarDragon.modulemap";
+				OTHER_LDFLAGS = "";
+				OTHER_LIBTOOLFLAGS = "";
+				PODS_ROOT = "$(SRCROOT)";
+				PRODUCT_BUNDLE_IDENTIFIER = "org.cocoapods.${PRODUCT_NAME:rfc1034identifier}";
+				PRODUCT_NAME = "$(TARGET_NAME:c99extidentifier)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+				VERSIONING_SYSTEM = "apple-generic";
+				VERSION_INFO_PREFIX = "";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
 		4821239608C13582E20E6DA73FD5F1F9 /* Build configuration list for PBXProject "Pods" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				2B9E26EAE2CD392AD762421F663075A1 /* Debug */,
-				63FAF33E1C55B71A5F5A8B3CC8749F99 /* Release */,
+				8C9963745FD01B6B3EF95F9CE58D9F10 /* Debug */,
+				B9F3557045385CA606F5AF548D58B58A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -641,8 +647,8 @@
 		AC8133A85BC78F6722832C6EC16B3BBD /* Build configuration list for PBXNativeTarget "Pods-WarDragon" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				A744EC43BB4D283F67195F87E167B1C7 /* Debug */,
-				4F4F081D2D985A7186459BFC243DCD53 /* Release */,
+				F59D8055FDC97BA1A308545AB2C9B9DB /* Debug */,
+				FF11C301917DAF7B1BF179852A2C1B7F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
