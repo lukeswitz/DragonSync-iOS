@@ -13,43 +13,20 @@ class ZMQHandler: ObservableObject {
     var isInBackgroundMode = false
     static let shared = ZMQHandler()
     
-    private var context: SwiftyZeroMQ.Context?
-    private var telemetrySocket: SwiftyZeroMQ.Socket?
-    private var statusSocket: SwiftyZeroMQ.Socket?
-    private var poller: SwiftyZeroMQ.Poller?
-    private var pollingQueue: DispatchQueue?
-    private var shouldContinueRunning = false
-    private var lastHost = ""
-    private var lastTelemetryPort: UInt16 = 0
-    private var lastStatusPort: UInt16 = 0
+    private let sessionLock = NSLock()
+    private var session: ZMQSession?
+    private var lastEndpoint: ZMQSession.Endpoint?
     private var lastTelemetryHandler: MessageHandler = { _ in }
     private var lastStatusHandler: MessageHandler = { _ in }
-    private var lastMessageTime: Date = Date()
-    private let subscriptionTimeout: TimeInterval = 120
-    private var isSubscriptionActive = true
-    private var connectionMonitorTimer: Timer?
-    private let connectionCheckInterval: TimeInterval = 30
-    private var pollingLock = NSLock()
-    private var isPollingActive = false
-    // Signaled by the polling loop when it exits. disconnect() waits on this
-    // off-main so it never blocks the UI. Recreated on each connect().
-    private var pollingExitSemaphore: DispatchSemaphore?
-    
+
     // Status message deduplication - track last message per serial number
+    private let statusDedupeLock = NSLock()
     private var lastStatusMessageBySN: [String: (timestamp: Date, jsonString: String)] = [:]
     private let statusDedupeInterval: TimeInterval = 1.0  // Don't send duplicate within 1 second
-    
+
     typealias MessageHandler = (String) -> Void
-    
-    @Published var isConnected = false {
-        didSet {
-            if oldValue != isConnected {
-                DispatchQueue.main.async {
-                    Settings.shared.isListening = self.isConnected
-                }
-            }
-        }
-    }
+
+    @Published var isConnected = false
     
     enum MessageFormat {
         case wifi
@@ -146,294 +123,120 @@ class ZMQHandler: ObservableObject {
     
 
     func connect(host: String, zmqTelemetryPort: UInt16, zmqStatusPort: UInt16, onTelemetry: @escaping MessageHandler, onStatus: @escaping MessageHandler) {
-        // Store parameters for reconnection
-        self.lastHost = host
-        self.lastTelemetryPort = zmqTelemetryPort
-        self.lastStatusPort = zmqStatusPort
-        self.lastTelemetryHandler = onTelemetry
-        self.lastStatusHandler = onStatus
-        
         guard !host.isEmpty && zmqTelemetryPort > 0 && zmqStatusPort > 0 else {
             print("ZMQ: Invalid connection parameters")
             return
         }
-        
-        guard !isConnected else {
+
+        let endpoint = ZMQSession.Endpoint(host: host, telemetryPort: zmqTelemetryPort, statusPort: zmqStatusPort)
+
+        sessionLock.lock()
+        lastEndpoint = endpoint
+        lastTelemetryHandler = onTelemetry
+        lastStatusHandler = onStatus
+
+        if let current = session, current.endpoint == endpoint {
+            sessionLock.unlock()
             print("ZMQ: Already connected")
             return
         }
-        
-        // Ensure we're fully disconnected before connecting. disconnect() now
-        // performs its own off-main wait on the polling-exit semaphore, so no
-        // extra Thread.sleep is needed here.
-        if telemetrySocket != nil || statusSocket != nil || context != nil || poller != nil {
-            print("ZMQ: Cleaning up previous connection state before reconnecting")
-            disconnect()
-        }
 
-        shouldContinueRunning = true
-        pollingExitSemaphore = DispatchSemaphore(value: 0)
-        
-        do {
-            // Initialize context and poller
-            context = try SwiftyZeroMQ.Context()
-            guard let context = context else {
-                throw NSError(domain: "ZMQHandler", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to create ZMQ context"])
+        let previous = session
+        let created = makeSession(endpoint: endpoint, onTelemetry: onTelemetry, onStatus: onStatus)
+        session = created
+        sessionLock.unlock()
+
+        previous?.cancel()
+        created.start()
+    }
+
+    private func makeSession(endpoint: ZMQSession.Endpoint,
+                             onTelemetry: @escaping MessageHandler,
+                             onStatus: @escaping MessageHandler) -> ZMQSession {
+        let identity = SessionIdentity()
+        let created = ZMQSession(
+            endpoint: endpoint,
+            onTelemetry: { [weak self] text in self?.dispatchTelemetry(text, to: onTelemetry) },
+            onStatus: { [weak self] text in self?.dispatchStatus(text, to: onStatus) },
+            onEvent: { [weak self] event in
+                DispatchQueue.main.async { self?.handle(event, from: identity.session) }
             }
-            
-            poller = SwiftyZeroMQ.Poller()
-            guard let poller = poller else {
-                throw NSError(domain: "ZMQHandler", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to create ZMQ poller"])
-            }
-            
-            // Setup telemetry socket
-            telemetrySocket = try context.socket(.subscribe)
-            guard let telemetrySocket = telemetrySocket else {
-                throw NSError(domain: "ZMQHandler", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to create telemetry socket"])
-            }
-            try telemetrySocket.setSubscribe("")
-            try configureSocket(telemetrySocket)
-            try telemetrySocket.connect("tcp://\(host):\(zmqTelemetryPort)")
-            try poller.register(socket: telemetrySocket, flags: .pollIn)
-            print("ZMQ: Telemetry socket connected to tcp://\(host):\(zmqTelemetryPort)")
-            
-            // Setup status socket
-            statusSocket = try context.socket(.subscribe)
-            guard let statusSocket = statusSocket else {
-                throw NSError(domain: "ZMQHandler", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to create status socket"])
-            }
-            try statusSocket.setSubscribe("")
-            try configureSocket(statusSocket)
-            try statusSocket.connect("tcp://\(host):\(zmqStatusPort)")
-            try poller.register(socket: statusSocket, flags: .pollIn)
-            print("ZMQ: Status socket connected to tcp://\(host):\(zmqStatusPort)")
-            
-            // Start polling on background queue
-            pollingQueue = DispatchQueue(label: "com.wardragon.zmq.polling")
-            startPolling(onTelemetry: onTelemetry, onStatus: onStatus)
-            
+        )
+        identity.session = created
+        return created
+    }
+
+    private final class SessionIdentity: @unchecked Sendable {
+        weak var session: ZMQSession?
+    }
+
+    private func isCurrent(_ candidate: ZMQSession?) -> Bool {
+        guard let candidate else { return false }
+        return sessionLock.withLock { session === candidate }
+    }
+
+    private func handle(_ event: ZMQSession.Event, from source: ZMQSession?) {
+        guard let source, isCurrent(source) else { return }
+
+        switch event {
+        case .connected:
             isConnected = true
-            isSubscriptionActive = true
             print("ZMQ: Connected successfully")
             BackgroundDiagnostics.shared.log(.socket, "zmq connected",
-                                             "tcp://\(host):\(zmqTelemetryPort),\(zmqStatusPort)")
-            
-            // Start connection monitoring
-            startConnectionMonitoring()
-            
-        } catch {
-            print("ZMQ Setup Error: \(error)")
-            BackgroundDiagnostics.shared.log(.socket, "zmq connect failed", String(describing: error))
-            disconnect()
+                                             "tcp://\(source.endpoint.host):\(source.endpoint.telemetryPort),\(source.endpoint.statusPort)")
+        case .interrupted(let reason):
+            isConnected = false
+            print("ZMQ Polling Error: \(reason)")
+            BackgroundDiagnostics.shared.log(.socket, "zmq poll error", reason)
+        case .setupFailed(let reason):
+            sessionLock.withLock { session = nil }
+            isConnected = false
+            print("ZMQ Setup Error: \(reason)")
+            BackgroundDiagnostics.shared.log(.socket, "zmq connect failed", reason)
+            Task { @MainActor in Settings.shared.isListening = false }
         }
     }
-    
-    private func startConnectionMonitoring() {
-        connectionMonitorTimer?.invalidate()
-        
-        connectionMonitorTimer = Timer.scheduledTimer(withTimeInterval: connectionCheckInterval, repeats: true) { [weak self] _ in
-            guard let self = self, self.isConnected else { return }
 
-            if self.isInBackgroundMode {
-                return
-            }
-
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                self?.checkConnectionStatus()
-            }
-        }
-        
-        if let timer = connectionMonitorTimer {
-            RunLoop.main.add(timer, forMode: .default)
-        }
-    }
-    
-    private func checkConnectionStatus() {
-        guard isConnected,
-              pollingLock.try() else {
+    private func dispatchTelemetry(_ text: String, to handler: @escaping MessageHandler) {
+        BackgroundDiagnostics.shared.recordPacket(.zmqTelemetry)
+        let xmlMessages = convertTelemetryToXMLArray(text)
+        guard !xmlMessages.isEmpty else {
+            print("ZMQ: ⚠️ Conversion returned empty array - message skipped")
+            print("ZMQ: First 200 chars: \(text.prefix(200))")
             return
         }
-        
-        defer { pollingLock.unlock() }
-        
-        guard !isPollingActive,
-              let poller = self.poller,
-              telemetrySocket != nil,
-              statusSocket != nil else {
-            print("ZMQ: Invalid connection state during check")
-            DispatchQueue.main.async { [weak self] in
-                self?.reconnect()
-            }
-            return
-        }
-        
-        do {
-            isPollingActive = true
-            _ = try poller.poll(timeout: 50)
-            isPollingActive = false
-
-            // poll() reports one entry per registered socket regardless of
-            // events, so emptiness proves nothing. Staleness does.
-            let silence = Date().timeIntervalSince(lastMessageTime)
-            if silence > subscriptionTimeout {
-                print("ZMQ: No traffic for \(Int(silence))s, reconnecting")
-                DispatchQueue.main.async { [weak self] in
-                    self?.reconnect()
-                }
-            }
-        } catch let error as SwiftyZeroMQ.ZeroMQError {
-            isPollingActive = false
-            if error.description != "Resource temporarily unavailable" &&
-               error.description != "Operation would block" {
-                print("ZMQ: Connection check failed: \(error)")
-                DispatchQueue.main.async { [weak self] in
-                    self?.reconnect()
-                }
-            }
-        } catch {
-            isPollingActive = false
-            print("ZMQ: Connection check failed: \(error)")
-            DispatchQueue.main.async { [weak self] in
-                self?.reconnect()
+        DispatchQueue.main.async {
+            for xmlMessage in xmlMessages {
+                handler(xmlMessage)
             }
         }
     }
-    
+
+    private func dispatchStatus(_ text: String, to handler: @escaping MessageHandler) {
+        BackgroundDiagnostics.shared.recordPacket(.zmqStatus)
+        guard shouldDispatchStatusMessage(text) else { return }
+        DispatchQueue.main.async {
+            handler(text)
+        }
+    }
+
+    private func updateMessageFormat(_ format: MessageFormat) {
+        if Thread.isMainThread {
+            messageFormat = format
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.messageFormat = format }
+        }
+    }
+
     func setBackgroundMode(_ enabled: Bool) {
         isInBackgroundMode = enabled
         print("ZMQ Background mode \(enabled ? "enabled" : "disabled")")
+    }
 
-        // ZMQ socket options are not thread-safe; mutating them while the
-        // polling thread is mid-recv is undefined behavior. Serialize against
-        // the polling loop via pollingLock.
-        let timeout: Int32 = enabled ? 2000 : 500
-        let apply: () -> Void = { [weak self] in
-            guard let self else { return }
-            self.pollingLock.lock()
-            defer { self.pollingLock.unlock() }
-            try? self.telemetrySocket?.setRecvTimeout(timeout)
-            try? self.statusSocket?.setRecvTimeout(timeout)
-        }
-
-        if Thread.isMainThread {
-            DispatchQueue.global(qos: .utility).async(execute: apply)
-        } else {
-            apply()
-        }
-    }
-    
-    private func configureSocket(_ socket: SwiftyZeroMQ.Socket) throws {
-        try socket.setRecvHighWaterMark(500)
-        try socket.setLinger(0)
-        try socket.setRecvTimeout(500)
-        try socket.setImmediate(true)
-        try socket.setIntegerSocketOption(ZMQ_TCP_KEEPALIVE, 1)
-        try socket.setIntegerSocketOption(ZMQ_TCP_KEEPALIVE_IDLE, 120)
-        try socket.setIntegerSocketOption(ZMQ_TCP_KEEPALIVE_INTVL, 60)
-    }
-    
-    private func startPolling(onTelemetry: @escaping MessageHandler, onStatus: @escaping MessageHandler) {
-        pollingQueue?.async { [weak self] in
-            guard let self = self else { return }
-            
-            while self.shouldContinueRunning {
-                autoreleasepool {
-                    guard self.pollingLock.try() else {
-                        Thread.sleep(forTimeInterval: 0.01)
-                        return
-                    }
-                    
-                    defer { self.pollingLock.unlock() }
-                    
-                    guard let poller = self.poller,
-                          self.telemetrySocket != nil,
-                          self.statusSocket != nil else {
-                        Thread.sleep(forTimeInterval: 0.1)
-                        return
-                    }
-                    
-                    do {
-                        let pollTimeout: Double = self.isInBackgroundMode ? 2000 : 100
-                        self.isPollingActive = true
-                        let items = try poller.poll(timeout: pollTimeout)
-                        self.isPollingActive = false
-                        
-                        for (socket, events) in items {
-                            if events.contains(.pollIn) {
-                                if let data = try socket.recv(bufferLength: 32768),
-                                   let jsonString = String(data: data, encoding: .utf8) {
-                                    
-                                    self.lastMessageTime = Date()
-                                    self.isSubscriptionActive = true
-                                    
-                                    if socket === self.telemetrySocket {
-                                        BackgroundDiagnostics.shared.recordPacket(.zmqTelemetry)
-                                        // Try to convert any telemetry message to XML
-                                        print("ZMQ: Received telemetry data (\(jsonString.count) bytes)")
-                                        let xmlMessages = self.convertTelemetryToXMLArray(jsonString)
-                                        if !xmlMessages.isEmpty {
-                                            print("ZMQ: Converted to \(xmlMessages.count) XML message(s), dispatching to handler")
-                                            DispatchQueue.main.async {
-                                                for xmlMessage in xmlMessages {
-                                                    onTelemetry(xmlMessage)
-                                                }
-                                            }
-                                        } else {
-                                            print("ZMQ: ⚠️ Conversion returned empty array - message skipped")
-                                            print("ZMQ: First 200 chars: \(jsonString.prefix(200))")
-                                        }
-                                    } else if socket === self.statusSocket {
-                                        BackgroundDiagnostics.shared.recordPacket(.zmqStatus)
-                                        // Deduplicate status messages
-                                        if self.shouldDispatchStatusMessage(jsonString) {
-                                            print("ZMQ: Status JSON received, dispatching to CoTViewModel")
-                                            DispatchQueue.main.async {
-                                                onStatus(jsonString)
-                                            }
-                                        } else {
-                                            print("ZMQ: Status message deduplicated (too soon after last)")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        
-                        if self.isInBackgroundMode {
-                            Thread.sleep(forTimeInterval: 0.5)
-                        }
-                        
-                    } catch let error as SwiftyZeroMQ.ZeroMQError {
-                        self.isPollingActive = false
-                        if error.description != "Resource temporarily unavailable" &&
-                           error.description != "Operation would block" &&
-                           self.shouldContinueRunning {
-                            print("ZMQ Polling Error: \(error)")
-                            BackgroundDiagnostics.shared.log(.socket, "zmq poll error", error.description)
-                            if self.shouldContinueRunning && self.isConnected {
-                                DispatchQueue.main.async {
-                                    self.reconnect()
-                                }
-                                return
-                            }
-                        }
-                    } catch {
-                        self.isPollingActive = false
-                        if self.shouldContinueRunning {
-                            print("ZMQ Polling Error: \(error)")
-                        }
-                    }
-                }
-            }
-            
-            print("ZMQ: Polling stopped")
-            self.pollingExitSemaphore?.signal()
-        }
-    }
-    
     //MARK: - Message Deduplication
-    
+
     func clearCaches() {
-        lastStatusMessageBySN.removeAll()
+        statusDedupeLock.withLock { lastStatusMessageBySN.removeAll() }
         print("ZMQ: Cleared deduplication caches")
     }
     
@@ -447,7 +250,9 @@ class ZMQHandler: ObservableObject {
         }
         
         let now = Date()
-        
+        statusDedupeLock.lock()
+        defer { statusDedupeLock.unlock() }
+
         // Check if we've seen this serial number recently
         if let lastMessage = lastStatusMessageBySN[serialNumber] {
             let timeSinceLastMessage = now.timeIntervalSince(lastMessage.timestamp)
@@ -507,19 +312,19 @@ class ZMQHandler: ObservableObject {
 
         // Determine message format
         if jsonString.contains("fpv") {
-            messageFormat = .fpv
+            updateMessageFormat(.fpv)
             print("ZMQ: Detected FPV message format")
         } else if jsonString.contains("\"index\":") &&
             jsonString.contains("\"runtime\":") &&
             (jsonString.range(of: "\"index\":\\s*([1-9]\\d*)", options: .regularExpression) != nil) &&
             (jsonString.range(of: "\"runtime\":\\s*([1-9]\\d*)", options: .regularExpression) != nil) {
-            messageFormat = .wifi
+            updateMessageFormat(.wifi)
             print("ZMQ: Detected WiFi message format (has index + runtime)")
         } else if jsonString.hasPrefix("[") {
-            messageFormat = .bluetooth
+            updateMessageFormat(.bluetooth)
             print("ZMQ: Detected BLE array format")
         } else {
-            messageFormat = .sdr
+            updateMessageFormat(.sdr)
             print("ZMQ: Detected SDR/unknown format")
         }
         
@@ -535,21 +340,18 @@ class ZMQHandler: ObservableObject {
             return []
         }
         
-        let hasIndexRuntime = jsonObject["index"] != nil && jsonObject["runtime"] != nil
-        let hasBasicId = jsonObject["Basic ID"] != nil
-        
-        if hasBasicId && hasIndexRuntime {
-            print("DEBUG: Detected WiFi JSON with Basic ID, converting to XML...")
+        if jsonObject["Basic ID"] != nil {
+            print("DEBUG: Detected JSON with Basic ID, converting to XML...")
             if let result = processJsonObject(jsonObject) {
-                print("→ Successfully converted WiFi message to XML")
+                print("→ Successfully converted message to XML")
                 return [result]
             } else {
-                print("⚠️ Failed to convert WiFi message to XML")
+                print("⚠️ Failed to convert message to XML")
                 return []
             }
         }
-        
-        if hasBasicId || jsonObject["FPV Detection"] != nil || jsonObject["AUX_ADV_IND"] != nil {
+
+        if jsonObject["FPV Detection"] != nil || jsonObject["AUX_ADV_IND"] != nil {
             print("DEBUG: Detected JSON object format, passing through raw")
             return [jsonString]
         }
@@ -637,7 +439,7 @@ class ZMQHandler: ObservableObject {
 
         let areaCount = system?["area_count"] as? Int
         let areaRadius = system?["area_radius"] as? Int
-            ?? (system?["area_radius"] as? Double).map { Int($0) }
+            ?? (system?["area_radius"] as? Double).map { Int(safe: $0) }
         let areaCeiling = (system?["area_ceiling"] as? Double)
             ?? (system?["area_ceiling"] as? Int).map(Double.init)
         let areaFloor = (system?["area_floor"] as? Double)
@@ -934,7 +736,7 @@ class ZMQHandler: ObservableObject {
     }
     
     func createFPVUpdateCoTMessage(_ source: String, rssi: Double, frequency: Double) -> String {
-        let fpvId = "fpv-\(Int(frequency))"
+        let fpvId = "fpv-\(Int(safe: frequency))"
         
         let now = ISO8601DateFormatter().string(from: Date())
         let stale = ISO8601DateFormatter().string(from: Date().addingTimeInterval(300))
@@ -943,8 +745,8 @@ class ZMQHandler: ObservableObject {
             <event version="2.0" uid="\(fpvId)" type="a-u-A-M-H-R-F" time="\(now)" start="\(now)" stale="\(stale)" how="m-g">
                 <point lat="0.0" lon="0.0" hae="0" ce="9999999" le="999999"/>
                 <detail>
-                    <remarks>FPV Update, RSSI: \(Int(rssi))dBm, Frequency: \(frequency) MHz, Source: \(source)</remarks>
-                    <contact endpoint="" phone="" callsign="FPV \(Int(frequency))MHz"/>
+                    <remarks>FPV Update, RSSI: \(Int(safe: rssi))dBm, Frequency: \(frequency) MHz, Source: \(source)</remarks>
+                    <contact endpoint="" phone="" callsign="FPV \(Int(safe: frequency))MHz"/>
                     <precisionlocation geopointsrc="GPS" altsrc="GPS"/>
                     <color argb="-1"/>
                     <usericon iconsetpath="34ae1613-9645-4222-a9d2-e5f243dea2865/Military/UAV_quad.png"/>
@@ -982,7 +784,7 @@ class ZMQHandler: ObservableObject {
         }
         
         // Create unique ID based on source and frequency
-        let fpvId = "fpv-\(source)-\(Int(frequency))"
+        let fpvId = "fpv-\(source)-\(Int(safe: frequency))"
         
         let now = ISO8601DateFormatter().string(from: Date())
         let stale = ISO8601DateFormatter().string(from: Date().addingTimeInterval(300))
@@ -996,8 +798,8 @@ class ZMQHandler: ObservableObject {
         <event version="2.0" uid="\(fpvId)" type="\(eventType)" time="\(now)" start="\(now)" stale="\(stale)" how="m-g">
             <point lat="0.0" lon="0.0" hae="0" ce="9999999" le="999999"/>
             <detail>
-                <remarks>FPV \(status), RSSI: \(Int(rssi))dBm, Frequency: \(Int(frequency)) MHz, Source: \(source), Time: \(time)s</remarks>
-                <contact endpoint="" phone="" callsign="FPV \(Int(frequency))MHz"/>
+                <remarks>FPV \(status), RSSI: \(Int(safe: rssi))dBm, Frequency: \(Int(safe: frequency)) MHz, Source: \(source), Time: \(time)s</remarks>
+                <contact endpoint="" phone="" callsign="FPV \(Int(safe: frequency))MHz"/>
                 <precisionlocation geopointsrc="GPS" altsrc="GPS"/>
                 <color argb="-1"/>
                 <usericon iconsetpath="34ae1613-9645-4222-a9d2-e5f243dea2865/Military/UAV_quad.png"/>
@@ -1005,29 +807,9 @@ class ZMQHandler: ObservableObject {
         </event>
         """
         
-        print("→ Converted raw FPV message: \(status) @ \(Int(frequency))MHz, RSSI: \(Int(rssi))dBm")
+        print("→ Converted raw FPV message: \(status) @ \(Int(safe: frequency))MHz, RSSI: \(Int(safe: rssi))dBm")
         return xml
     }
-    
-    // ZMQ BG socket check
-    func verifySubscription(completion: @escaping (Bool) -> Void) {
-        guard isConnected else {
-            completion(false)
-            return
-        }
-        
-        let hasValidSockets = telemetrySocket != nil && statusSocket != nil
-        let isActive = Date().timeIntervalSince(lastMessageTime) < subscriptionTimeout
-        let isValid = hasValidSockets && isActive
-        
-        if !isValid && shouldContinueRunning {
-            print("ZMQ subscription needs refresh: valid sockets: \(hasValidSockets), active: \(isActive)")
-            completion(false)
-        } else {
-            completion(true)
-        }
-    }
-
     
     //MARK - Parse and format data
     
@@ -1483,29 +1265,7 @@ class ZMQHandler: ObservableObject {
     //MARK: - Services Manager
     
     func sendServiceCommand(_ command: [String: Any], completion: @escaping (Bool, Any?) -> Void) {
-        do {
-            let jsonData = try JSONSerialization.data(withJSONObject: command)
-            if let jsonString = String(data: jsonData, encoding: .utf8) {
-                if let statusSocket = statusSocket {
-                    try statusSocket.send(string: jsonString)
-                    
-                    // Wait for response
-                    if let response = try statusSocket.recv(bufferLength: 65536),
-                       let responseString = String(data: response, encoding: .utf8),
-                       let responseData = responseString.data(using: .utf8),
-                       let json = try JSONSerialization.jsonObject(with: responseData) as? [String: Any],
-                       let cmdResponse = json["command_response"] as? [String: Any] {
-                        
-                        let success = cmdResponse["success"] as? Bool ?? false
-                        completion(success, cmdResponse["data"])
-                        return
-                    }
-                }
-            }
-            completion(false, "Failed to send command")
-        } catch {
-            completion(false, error.localizedDescription)
-        }
+        completion(false, "The status port is receive-only and cannot accept commands")
     }
     
     func getServiceLogs(_ service: String, completion: @escaping (Result<String, Error>) -> Void) {
@@ -1530,67 +1290,26 @@ class ZMQHandler: ObservableObject {
     //MARK: - Connection helpers
     
     func disconnect() {
-        print("ZMQ: Disconnecting...")
-        if isConnected {
-            BackgroundDiagnostics.shared.log(.socket, "zmq disconnect", "host=\(lastHost) bgMode=\(isInBackgroundMode)")
-        }
-        shouldContinueRunning = false
-        isReconnecting = false  // Reset reconnection flag
+        sessionLock.lock()
+        let current = session
+        session = nil
+        sessionLock.unlock()
 
-        connectionMonitorTimer?.invalidate()
-        connectionMonitorTimer = nil
+        statusDedupeLock.withLock { lastStatusMessageBySN.removeAll() }
 
-        lastStatusMessageBySN.removeAll()
-
-        // Capture references; cleanup performed off-main so we never freeze
-        // the UI thread (previously up to ~400ms via Thread.sleep + queue.sync).
-        let queue = pollingQueue
-        let semaphore = pollingExitSemaphore
-        let capturedPoller = poller
-        let capturedTelemetry = telemetrySocket
-        let capturedStatus = statusSocket
-        let capturedContext = context
-
-        poller = nil
-        telemetrySocket = nil
-        statusSocket = nil
-        context = nil
-        pollingQueue = nil
-        pollingExitSemaphore = nil
-        isConnected = false
-        isSubscriptionActive = false
-
-        let cleanup: () -> Void = { [weak self] in
-            if let self {
-                self.pollingLock.lock()
-                self.isPollingActive = false
-                self.pollingLock.unlock()
-            }
-            // Wait for the polling loop to exit (it signals on exit).
-            // 1s cap — if loop is wedged we close anyway to avoid leaking ZMQ
-            // resources; libzmq tolerates close of a poll-target socket.
-            if let semaphore = semaphore {
-                _ = semaphore.wait(timeout: .now() + 1.0)
-            }
-            do {
-                if let s = capturedTelemetry { try? capturedPoller?.unregister(socket: s) }
-                if let s = capturedStatus    { try? capturedPoller?.unregister(socket: s) }
-                try capturedTelemetry?.close()
-                try capturedStatus?.close()
-                try capturedContext?.terminate()
-            } catch {
-                print("ZMQ Cleanup Error: \(error)")
-            }
-            print("ZMQ: Disconnected")
-        }
+        guard let current else { return }
+        current.cancel()
+        print("ZMQ: Disconnected")
+        BackgroundDiagnostics.shared.log(.socket, "zmq disconnect",
+                                         "host=\(current.endpoint.host) bgMode=\(isInBackgroundMode)")
 
         if Thread.isMainThread {
-            // Off-load teardown so main is never blocked.
-            DispatchQueue.global(qos: .utility).async(execute: cleanup)
-        } else if let queue = queue {
-            queue.async(execute: cleanup)
+            isConnected = false
         } else {
-            cleanup()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.sessionLock.withLock({ self.session == nil }) else { return }
+                self.isConnected = false
+            }
         }
     }
     
@@ -1598,150 +1317,27 @@ class ZMQHandler: ObservableObject {
     func resetConnectionState() {
         print("ZMQ: Force resetting connection state")
         disconnect()
-        isReconnecting = false
-        lastHost = ""
-        lastTelemetryPort = 0
-        lastStatusPort = 0
+        sessionLock.withLock { lastEndpoint = nil }
     }
-
-    private var isReconnecting = false
-    
-    func reconnect() {
-        // Prevent multiple simultaneous reconnection attempts
-        guard !isReconnecting else {
-            print("ZMQ: Reconnection already in progress, skipping")
-            return
-        }
-        
-        guard !isConnected else {
-            print("ZMQ: Already connected, skipping reconnect")
-            return
-        }
-        
-        guard !lastHost.isEmpty, lastTelemetryPort > 0, lastStatusPort > 0 else {
-            print("ZMQ: Invalid reconnection parameters")
-            return
-        }
-        
-        isReconnecting = true
-        print("ZMQ: Reconnecting...")
-
-        // Full disconnect — this unregisters sockets from the poller before
-        // closing them (libzmq UB to close a registered, polled socket from
-        // another thread) and waits off-main for the polling loop to exit.
-        disconnect()
-
-        // Small delay before reconnecting to avoid rapid reconnect loops
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            guard let self = self else { return }
-
-            self.connect(
-                host: self.lastHost,
-                zmqTelemetryPort: self.lastTelemetryPort,
-                zmqStatusPort: self.lastStatusPort,
-                onTelemetry: self.lastTelemetryHandler,
-                onStatus: self.lastStatusHandler
-            )
-
-            self.isReconnecting = false
-        }
-    }
-
-    
 }
 
 extension ZMQHandler {
 
     func connectIfNeeded() {
-        guard !isConnected,
-              !lastHost.isEmpty,
-              lastTelemetryPort > 0,
-              lastStatusPort > 0 else {
-            return
-        }
+        sessionLock.lock()
+        let hasSession = session != nil
+        let endpoint = lastEndpoint
+        let telemetryHandler = lastTelemetryHandler
+        let statusHandler = lastStatusHandler
+        sessionLock.unlock()
 
-        guard pollingLock.try() else {
-            print("ZMQ: Poll lock contended, retrying connectIfNeeded shortly")
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.25) { [weak self] in
-                self?.connectIfNeeded()
-            }
-            return
-        }
-        let isCurrentlyPolling = isPollingActive
-        pollingLock.unlock()
+        guard !hasSession, let endpoint else { return }
 
-        guard !isCurrentlyPolling else {
-            print("ZMQ: Cannot connect while polling is active")
-            return
-        }
-
-        connect(host: lastHost,
-                zmqTelemetryPort: lastTelemetryPort,
-                zmqStatusPort: lastStatusPort,
-                onTelemetry: lastTelemetryHandler,
-                onStatus: lastStatusHandler)
-    }
-
-    @discardableResult
-    func drainOnce() -> Bool {
-        // CRITICAL: Wrap entire function in autoreleasepool to prevent memory buildup in background
-        return autoreleasepool {
-            guard isConnected,
-                  pollingLock.try() else {
-                return false
-            }
-            
-            defer { pollingLock.unlock() }
-            
-            guard !isPollingActive,
-                  let telemetrySocket = self.telemetrySocket,
-                  let statusSocket = self.statusSocket else {
-                return false
-            }
-            
-            var drained = false
-
-            do {
-                if let payload = try telemetrySocket.recv(bufferLength: 32768),
-                   !payload.isEmpty,
-                   let text = String(data: payload, encoding: .utf8) {
-                    BackgroundDiagnostics.shared.recordPacket(.zmqTelemetry)
-                    let xmlMessages = convertTelemetryToXMLArray(text)
-                    let handler = lastTelemetryHandler
-                    DispatchQueue.main.async {
-                        for xmlMessage in xmlMessages { handler(xmlMessage) }
-                    }
-                    drained = true
-                }
-            } catch let error as SwiftyZeroMQ.ZeroMQError {
-                if error.description != "Resource temporarily unavailable" &&
-                   error.description != "Operation would block" {
-                    print("ZMQ telemetry drain error: \(error)")
-                }
-            } catch {
-                print("ZMQ telemetry drain error: \(error)")
-            }
-            
-            do {
-                if let payload = try statusSocket.recv(bufferLength: 32768),
-                   !payload.isEmpty,
-                   let text = String(data: payload, encoding: .utf8) {
-                    BackgroundDiagnostics.shared.recordPacket(.zmqStatus)
-                    let handler = lastStatusHandler
-                    DispatchQueue.main.async { handler(text) }
-                    drained = true
-                }
-            } catch let error as SwiftyZeroMQ.ZeroMQError {
-                if error.description != "Resource temporarily unavailable" &&
-                   error.description != "Operation would block" {
-                    print("ZMQ status drain error: \(error)")
-                }
-            } catch {
-                print("ZMQ status drain error: \(error)")
-            }
-            
-            return drained
-        }
+        connect(host: endpoint.host,
+                zmqTelemetryPort: endpoint.telemetryPort,
+                zmqStatusPort: endpoint.statusPort,
+                onTelemetry: telemetryHandler,
+                onStatus: statusHandler)
     }
 
 }

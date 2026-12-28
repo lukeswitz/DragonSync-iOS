@@ -241,7 +241,7 @@ struct MQTTSettingsView: View {
         Task {
             do {
                 let config = settings.mqttConfiguration
-                let client = MQTTClient(configuration: config)
+                let client = MQTTClient(configuration: config, clientIDSuffix: "_test")
                 
                 client.connect()
                 

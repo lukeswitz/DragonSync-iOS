@@ -35,6 +35,8 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
     private var multicastGroup: NWConnectionGroup?
     private var multicastRecoveryScheduled = false
     private var multicastRecoveryAttempts = 0
+    private var pathMonitor: NWPathMonitor?
+    private var lastPathSignature: String?
     private var lastDetectionPublish: [String: Date] = [:]
     private let coordlessRepublishInterval: TimeInterval = 30
     
@@ -67,8 +69,11 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
     public var macIdHistory: [String: Set<String>] = [:]
     public var macProcessing: [String: Bool] = [:]
     private var lastNotificationTime: Date?
+    private let notificationSpacing: TimeInterval = 5
     private var notifiedDrones: Set<String> = []  // Track which drones we've already notified about
     private var macToCAA: [String: String] = [:]
+    private var pendingCAA: [String: [CoTMessage]] = [:]
+    private var startGeneration = 0
     private var backgroundMaintenanceTimer: Timer?
     private var macToHomeLoc: [String: (lat: Double, lon: Double)] = [:]
     private var currentMessageFormat: ZMQHandler.MessageFormat {
@@ -729,10 +734,10 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         Task { @MainActor in
             self.cachedConnectionMode = Settings.shared.connectionMode
             self.cachedMulticastHost = Settings.shared.multicastHost
-            self.cachedMulticastPort = UInt16(Settings.shared.multicastPort)
+            self.cachedMulticastPort = UInt16(clamping: Settings.shared.multicastPort)
             self.cachedZmqHost = Settings.shared.zmqHost
-            self.cachedZmqTelemetryPort = UInt16(Settings.shared.zmqTelemetryPort)
-            self.cachedZmqStatusPort = UInt16(Settings.shared.zmqStatusPort)
+            self.cachedZmqTelemetryPort = UInt16(clamping: Settings.shared.zmqTelemetryPort)
+            self.cachedZmqStatusPort = UInt16(clamping: Settings.shared.zmqStatusPort)
 
 
             // Don't force isListening to false - preserve user's previous state
@@ -876,10 +881,10 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
     private func updateCachedSettings() {
         cachedConnectionMode = Settings.shared.connectionMode
         cachedMulticastHost = Settings.shared.multicastHost
-        cachedMulticastPort = UInt16(Settings.shared.multicastPort)
+        cachedMulticastPort = UInt16(clamping: Settings.shared.multicastPort)
         cachedZmqHost = Settings.shared.zmqHost
-        cachedZmqTelemetryPort = UInt16(Settings.shared.zmqTelemetryPort)
-        cachedZmqStatusPort = UInt16(Settings.shared.zmqStatusPort)
+        cachedZmqTelemetryPort = UInt16(clamping: Settings.shared.zmqTelemetryPort)
+        cachedZmqStatusPort = UInt16(clamping: Settings.shared.zmqStatusPort)
         cachedIsListening = Settings.shared.isListening
     }
     
@@ -913,7 +918,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         isInBackground = false
         
         Task { @MainActor in
-            BackgroundManager.shared.endAllBackgroundTasks(stopKeepAlive: !Settings.shared.isListening)
+            BackgroundManager.shared.stopBackgroundProcessing(stopKeepAlive: !Settings.shared.isListening)
 
             // Restart timers
             self.startInactivityCleanupTimer()
@@ -949,8 +954,10 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
     @objc private func handleAppWillTerminate() {
         print("App terminating - cleaning up connections")
         
-        BackgroundManager.shared.endAllBackgroundTasks()
-        
+        MainActor.assumeIsolated {
+            BackgroundManager.shared.stopBackgroundProcessing()
+        }
+
         inactivityCleanupTimer?.invalidate()
         inactivityCleanupTimer = nil
         backgroundMaintenanceTimer?.invalidate()
@@ -1021,8 +1028,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
                     
                     switch self.cachedConnectionMode {
                     case .multicast:
-                        self.multicastGroup?.cancel()
-                        self.multicastGroup = nil
+                        self.tearDownMulticastGroup()
                         self.startMulticastListening()
                     case .zmq:
                         self.zmqHandler?.disconnect()
@@ -1221,10 +1227,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         print("Cleaning up existing connections before restart...")
         
         // FORCE CLEANUP - Cancel any existing connection synchronously
-        if let existing = multicastGroup {
-            existing.cancel()
-            multicastGroup = nil
-        }
+        tearDownMulticastGroup()
 
         if let existing = cotListener {
             existing.cancel()
@@ -1236,11 +1239,16 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
             statusListener = nil
         }
         
+        startGeneration += 1
+        let generation = startGeneration
+
         // Give the OS time to release the socket
         Task {
             try? await Task.sleep(nanoseconds: 150_000_000) // 0.15 seconds
-            
+
             await MainActor.run {
+                guard self.startGeneration == generation else { return }
+
                 // Now actually start
                 self.proceedWithStartListening()
                 
@@ -1270,10 +1278,11 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
             switch self.cachedConnectionMode {
             case .multicast:
                 self.startMulticastListening()
+                self.startPathMonitoring()
             case .zmq:
                 self.startZMQListening()
             }
-            
+
             if Settings.shared.enableBackgroundDetection {
                 SilentAudioKeepAlive.shared.start()
             }
@@ -1293,6 +1302,45 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         }
     }
     
+    private func tearDownMulticastGroup() {
+        guard let group = multicastGroup else { return }
+        multicastGroup = nil
+        group.stateUpdateHandler = nil
+        group.cancel()
+    }
+
+    private func startPathMonitoring() {
+        guard pathMonitor == nil else { return }
+        let monitor = NWPathMonitor(prohibitedInterfaceTypes: [.cellular])
+        pathMonitor = monitor
+        monitor.pathUpdateHandler = { [weak self] path in
+            let signature = path.status == .satisfied
+                ? path.availableInterfaces.map(\.name).joined(separator: ",") + "|" + path.gateways.map { "\($0)" }.joined(separator: ",")
+                : ""
+            MainActor.assumeIsolated { self?.handlePathChange(signature) }
+        }
+        monitor.start(queue: .main)
+    }
+
+    private func stopPathMonitoring() {
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        lastPathSignature = nil
+    }
+
+    @MainActor
+    private func handlePathChange(_ signature: String) {
+        let previous = lastPathSignature
+        lastPathSignature = signature
+        guard let previous, previous != signature, !signature.isEmpty else { return }
+        guard cachedConnectionMode == .multicast, Settings.shared.isListening else { return }
+
+        BackgroundDiagnostics.shared.log(.socket, "network changed", "rejoining multicast group")
+        tearDownMulticastGroup()
+        multicastRecoveryAttempts = 0
+        startMulticastListening()
+    }
+
     @MainActor
     func ensureMulticastHealthy() {
         guard cachedConnectionMode == .multicast, Settings.shared.isListening else { return }
@@ -1340,7 +1388,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
                 self.processIncomingMessage(data)
             }
 
-            group.stateUpdateHandler = { [weak self] state in
+            group.stateUpdateHandler = { [weak self, weak group] state in
                 guard let self = self else { return }
                 switch state {
                 case .ready:
@@ -1355,8 +1403,8 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
                     print("Multicast group failed: \(error)")
                     BackgroundDiagnostics.shared.log(.socket, "multicast failed", String(describing: error))
                     DispatchQueue.main.async {
-                        self.multicastGroup?.cancel()
-                        self.multicastGroup = nil
+                        guard let group, self.multicastGroup === group else { return }
+                        self.tearDownMulticastGroup()
                         self.isListeningCot = false
                         if Settings.shared.isListening {
                             self.scheduleMulticastRecovery()
@@ -1380,7 +1428,10 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
                 case .cancelled:
                     print("Multicast group cancelled")
                     BackgroundDiagnostics.shared.log(.socket, "multicast cancelled", "group torn down")
-                    DispatchQueue.main.async { self.isListeningCot = false }
+                    DispatchQueue.main.async {
+                        guard let group, self.multicastGroup === group else { return }
+                        self.isListeningCot = false
+                    }
                 default:
                     break
                 }
@@ -1394,21 +1445,16 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
             if let nwError = error as? NWError {
                 print("NWError details: \(nwError)")
             }
+            Task { @MainActor in
+                if Settings.shared.isListening { self.scheduleMulticastRecovery() }
+            }
         }
     }
     
     private func startZMQListening() {
         zmqHandler = ZMQHandler.shared
 
-        let handler = zmqHandler
-        let host = cachedZmqHost
-        let telemetryPort = cachedZmqTelemetryPort
-        let statusPort = cachedZmqStatusPort
-
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self else { return }
-            self.performZMQConnect(handler, host, telemetryPort, statusPort)
-        }
+        performZMQConnect(zmqHandler, cachedZmqHost, cachedZmqTelemetryPort, cachedZmqStatusPort)
     }
 
     private func performZMQConnect(_ handler: ZMQHandler?,
@@ -1445,46 +1491,6 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
                 }
             }
         )
-    }
-    
-    @MainActor
-    private func isDeviceBlocked(_ message: CoTMessage) async -> Bool {
-        let droneId = message.uid.hasPrefix("drone-") ? message.uid : "drone-\(message.uid)"
-        let fpvID = message.uid.hasPrefix("fpv-") ? message.uid : "fpv-\(message.uid)"
-        
-        // Check both the original UID and the formatted drone ID
-        let possibleIds = [
-            message.uid,
-            droneId,
-            fpvID,
-            message.uid.replacingOccurrences(of: "fpv-", with: ""),
-            message.uid.replacingOccurrences(of: "drone-", with: "")
-        ]
-        
-        // Check each possible ID format
-        for id in possibleIds {
-            if let encounter = DroneStorageManager.shared.fetchEncounter(id: id),
-               encounter.metadata["doNotTrack"] == "true" {
-                print("BLOCKED message with ID \(id) - marked as do not track")
-                return true
-            }
-            
-            // Also check the "drone-" and fpv- prefixed version
-            let droneFormatId = id.hasPrefix("drone-") ? id : "drone-\(id)"
-            if let encounter = DroneStorageManager.shared.fetchEncounter(id: droneFormatId),
-               encounter.metadata["doNotTrack"] == "true" {
-                print("BLOCKED message with drone ID \(droneFormatId) - marked as do not track")
-                return true
-            }
-            let fpvFormatId = id.hasPrefix("fpv-") ? id : "fpv-\(id)"
-            if let encounter = DroneStorageManager.shared.fetchEncounter(id: fpvID),
-               encounter.metadata["doNotTrack"] == "true" {
-                print(" BLOCKED message with drone ID \(fpvFormatId) - marked as do not track")
-                return true
-            }
-        }
-        
-        return false
     }
     
     // MARK: - FPV Message Processing
@@ -1758,8 +1764,8 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         }
         
         // Convert to MHz for display/storage (CoTMessage.fpvFrequency is Int, stores MHz)
-        let frequencyMHz = Int(frequencyHz / 1_000_000)
-        
+        let frequencyMHz = Int(safe: frequencyHz / 1_000_000)
+
         let bandwidth = fpvData["bandwidth"] as? String ?? ""
         
         // Parse signal strength - handle both field names
@@ -1808,7 +1814,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         message.fpvBandwidth = bandwidth
         message.fpvRSSI = signalStrength
         message.manufacturer = manufacturer
-        message.rssi = Int(signalStrength)
+        message.rssi = Int(safe: signalStrength)
         
         // Populate additional FPV fields from fpv_mdn_receiver
         if let status = fpvData["status"] as? String {
@@ -1833,7 +1839,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         message.stale = formatStaleTimeForCoT()
         
         // Add signal source for FPV
-        if let source = SignalSource(mac: detectionSource, rssi: Int(signalStrength), type: .fpv, timestamp: Date()) {
+        if let source = SignalSource(mac: detectionSource, rssi: Int(safe: signalStrength), type: .fpv, timestamp: Date()) {
             message.signalSources = [source]
         }
         
@@ -1863,8 +1869,8 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         }
         
         // Convert to MHz for storage
-        let frequencyMHz = Int(frequencyHz / 1_000_000)
-        
+        let frequencyMHz = Int(safe: frequencyHz / 1_000_000)
+
         let detectionSource = advA
         
         // BUGFIX: If frequency is missing (0), this is an UPDATE message
@@ -1887,7 +1893,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
             )
             updateMessage.fpvSource = detectionSource
             updateMessage.fpvRSSI = rssi
-            updateMessage.rssi = Int(rssi)
+            updateMessage.rssi = Int(safe: rssi)
             updateMessage.fpvTimestamp = timestamp
             updateMessage.aa = aa
             updateMessage.adv_mac = advA
@@ -1923,7 +1929,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         message.fpvFrequency = frequencyMHz  // Use converted MHz value
         message.fpvBandwidth = "" // Not provided in AUX_ADV_IND
         message.fpvRSSI = rssi
-        message.rssi = Int(rssi)
+        message.rssi = Int(safe: rssi)
         
         // Set BT/WiFi transmission fields from the AUX_ADV_IND message
         message.aa = aa
@@ -1939,7 +1945,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         message.hae = "0.0"
         
         // Add signal source for FPV update
-        if let source = SignalSource(mac: detectionSource, rssi: Int(rssi), type: .fpv, timestamp: Date()) {
+        if let source = SignalSource(mac: detectionSource, rssi: Int(safe: rssi), type: .fpv, timestamp: Date()) {
             message.signalSources = [source]
         }
         
@@ -2161,7 +2167,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
                 }
                 
                 // Debug log for FPV calculations
-                print("FPV RSSI \(Int(rssi)) -> radius \(Int(radius))m")
+                print("FPV RSSI \(Int(safe: rssi)) -> radius \(Int(radius))m")
                 
             } else {
                 // Standard drone RSSI calculation (negative dBm values)
@@ -2225,7 +2231,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         // MARK: Check for FPV messages FIRST - Parse JSON to verify structure
         // Check for single object with AUX_ADV_IND (FPV update format)
         if let jsonObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if jsonObject["AUX_ADV_IND"] != nil {
+            if jsonObject["AUX_ADV_IND"] != nil && jsonObject["Basic ID"] == nil {
                 print("DEBUG: AUX_ADV_IND format detected, routing to FPV processor")
                 processFPVMessage(data)
                 return
@@ -2572,8 +2578,9 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
     }
     
     @MainActor
-    private func updateMessage(_ message: CoTMessage) async {
-        
+    private func updateMessage(_ incoming: CoTMessage, isStandaloneCAA: Bool = false) async {
+        let message = incoming.sanitized
+
         // Uncomment this to disallow zero-coordinate entries
         //        guard let coordinate = message.coordinate,
         //              coordinate.latitude != 0 || coordinate.longitude != 0 else {
@@ -2581,7 +2588,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         //        }
         
         
-        if await isDeviceBlocked(message) {
+        if SwiftDataStorageManager.shared.isMarkedAsDoNotTrack(id: message.uid) {
             print("UNTRACKED: Dropping message for \(message.uid)")
             return
         }
@@ -2617,7 +2624,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
                 // Publish to MQTT and TAK
                 self.publishDroneToMQTT(fpvMessage)
                 if let cotXML = self.generateCoTXML(from: fpvMessage) {
-                    self.publishCoTToTAK(cotXML)
+                    self.publishCoTToTAK(cotXML, id: fpvMessage.uid)
                 }
                 self.publishToLattice(fpvMessage)
             }
@@ -2698,24 +2705,19 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         if let mac = mac, !mac.isEmpty {
             // Update the MAC-to-CAA mapping without changing the primary ID
             if message.idType.contains("CAA") {
-                if let mac = message.mac {
-                    // Find existing message with same MAC and update its CAA registration
-                    if let existingIndex = self.parsedMessages.firstIndex(where: { $0.mac == mac }) {
-                        var existingMessage = self.parsedMessages[existingIndex]
-                        existingMessage.caaRegistration = message.caaRegistration ?? message.id
-                        // Keep the original ID type if it's a serial number
-                        if !existingMessage.idType.contains("Serial") {
-                            existingMessage.idType = "CAA Assigned Registration ID"
-                        }
-                        // Wrap in MainActor to prevent background thread publishing
-                        Task { @MainActor in
-                            self.parsedMessages[existingIndex] = existingMessage
-                        }
-                        print("Updated CAA registration for existing drone with MAC: \(mac)")
+                let existingIndex = self.rowIndex(knownBy: mac)
+                if let existingIndex, self.parsedMessages[existingIndex].uid != droneId {
+                    self.parsedMessages[existingIndex].caaRegistration = message.caaRegistration ?? message.id
+                    if !self.parsedMessages[existingIndex].idType.contains("Serial") {
+                        self.parsedMessages[existingIndex].idType = "CAA Assigned Registration ID"
                     }
+                    print("Updated CAA registration for existing drone with MAC: \(mac)")
+                    return
                 }
-                // Don't process CAA as a standalone message
-                return
+                if existingIndex == nil && !isStandaloneCAA {
+                    self.waitForSerial(mac: mac, message: message)
+                    return
+                }
             }
         }
         
@@ -2759,6 +2761,30 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         self.updateParsedMessages(updatedMessage: updatedMessage, signature: signature)
     }
     
+    @MainActor
+    private func waitForSerial(mac: String, message: CoTMessage) {
+        let isWaiting = pendingCAA[mac] != nil
+        pendingCAA[mac, default: []].append(message)
+        guard !isWaiting else { return }
+
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard let self, let held = self.pendingCAA.removeValue(forKey: mac) else { return }
+            for message in held {
+                await self.updateMessage(message, isStandaloneCAA: true)
+            }
+        }
+    }
+
+    @MainActor
+    private func rowIndex(knownBy mac: String) -> Int? {
+        parsedMessages.firstIndex { row in
+            row.mac == mac
+                || row.signalSources.contains { $0.mac == mac }
+                || macIdHistory[row.uid]?.contains(mac) == true
+        }
+    }
+
     private func extractNumericId(from uid: String) -> String {
         if let match = uid.firstMatch(of: /.*-([a-zA-Z0-9]+)/) {
             return String(match.1)
@@ -2819,7 +2845,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         
         // Get the encounter from storage
         guard let encounter = DroneStorageManager.shared.fetchEncounter(id: droneId),
-              let lastPoint = encounter.flightPath.last else {
+              let lastPoint = encounter.flightPoints.max(by: { $0.timestamp < $1.timestamp }) else {
             return nil
         }
         
@@ -2897,7 +2923,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
             let fpvIdentifier = message.fpvSource ?? "fpv-signal"
             guard let newSource = SignalSource(
                 mac: fpvIdentifier,
-                rssi: rssi ?? Int(message.fpvRSSI ?? 0.0),
+                rssi: rssi ?? Int(safe: message.fpvRSSI ?? 0.0),
                 type: newSourceType,
                 timestamp: Date()
             ) else { return newSourceType }
@@ -3181,9 +3207,25 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
     
     @MainActor
     private func applyStoredDataAndUpdate(_ messageToProcess: CoTMessage, _ signature: DroneSignature) {
-        if let existingIndex = self.parsedMessages.firstIndex(where: { $0.mac == messageToProcess.mac || $0.uid == messageToProcess.uid }) {
+        let incomingMac = messageToProcess.mac.flatMap { $0.isEmpty ? nil : $0 }
+        let incomingHasSerial = messageToProcess.idType.contains("Serial")
+        let matchIndex = self.parsedMessages.firstIndex(where: { $0.uid == messageToProcess.uid })
+            ?? incomingMac.flatMap { mac in
+                self.parsedMessages.firstIndex(where: {
+                    $0.mac == mac && !$0.isFPVDetection && !(incomingHasSerial && $0.idType.contains("Serial"))
+                })
+            }
+
+        if let existingIndex = matchIndex {
             var existingMessage = self.parsedMessages[existingIndex]
-            
+
+            if incomingHasSerial && existingMessage.idType.contains("CAA") && existingMessage.uid != messageToProcess.uid {
+                existingMessage.caaRegistration = existingMessage.caaRegistration
+                    ?? existingMessage.uid.replacingOccurrences(of: "drone-", with: "")
+                existingMessage.uid = messageToProcess.uid
+                existingMessage.idType = messageToProcess.idType
+            }
+
             existingMessage.customName = messageToProcess.customName
             existingMessage.trustStatus = messageToProcess.trustStatus
             
@@ -3292,10 +3334,8 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
             
             self.enforceDetectionLimits()
             
-            if !messageToProcess.idType.contains("CAA") {
-                self.sendNotification(for: messageToProcess)
-            }
-            
+            self.sendNotification(for: messageToProcess)
+
             self.publishDetection(messageToProcess)
         }
     }
@@ -3305,7 +3345,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
         lastDetectionPublish[message.uid] = Date()
         publishDroneToMQTT(message)
         if let cotXML = generateCoTXML(from: message) {
-            publishCoTToTAK(cotXML)
+            publishCoTToTAK(cotXML, id: message.uid)
         }
         publishToLattice(message)
     }
@@ -3330,23 +3370,25 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
     
     private func sendNotification(for message: CoTViewModel.CoTMessage) {
         Task { @MainActor in
-            guard Settings.shared.notificationsEnabled else { return }
-            
+            guard Settings.shared.notificationsEnabled || Settings.shared.webhooksEnabled else { return }
+
             // Only send notification ONCE per drone (check if we've already notified)
-            guard !self.notifiedDrones.contains(message.uid) else {
+            guard self.notifiedDrones.insert(message.uid).inserted else {
                 return
             }
-            
-            // Global rate limit: Only send notification if more than 5 seconds have passed since ANY notification
-            if let lastTime = self.lastNotificationTime,
-               Date().timeIntervalSince(lastTime) < 5 {
-                return
-            }
-            
+
             if Settings.shared.webhooksEnabled {
                 self.sendWebhookNotification(for: message)
             }
-            
+
+            guard Settings.shared.notificationsEnabled else { return }
+
+            let now = Date()
+            let slot = max(now, (self.lastNotificationTime ?? .distantPast).addingTimeInterval(self.notificationSpacing))
+            self.lastNotificationTime = slot
+            let delay = slot.timeIntervalSince(now)
+            let trigger = delay > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false) : nil
+
             // Create and send notification with DRONE-SPECIFIC identifier
             // Using the drone's UID as identifier ensures iOS replaces old notifications for the same drone
             let content = UNMutableNotificationContent()
@@ -3355,13 +3397,13 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
             content.body = "ID: \(message.id)\nRSSI: \(message.rssi ?? 0)dBm"
             
             // Use drone UID as notification identifier so iOS replaces old notifications
-            let request = UNNotificationRequest(identifier: "drone-\(message.uid)", content: content, trigger: nil)
-            
-            try? await UNUserNotificationCenter.current().add(request)
-            
-            // Mark this drone as notified
-            self.notifiedDrones.insert(message.uid)
-            self.lastNotificationTime = Date()
+            let request = UNNotificationRequest(identifier: "drone-\(message.uid)", content: content, trigger: trigger)
+
+            do {
+                try await UNUserNotificationCenter.current().add(request)
+            } catch {
+                print("Failed to schedule notification for \(message.uid): \(error)")
+            }
         }
     }
     
@@ -3374,17 +3416,13 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
     }
     
     func stopListening() {
-        guard isListeningCot || multicastGroup != nil else {
-            print("Already stopped, skipping stopListening()")
-            return
-        }
-        
         print("Stopping all listeners")
         BackgroundDiagnostics.shared.log(.socket, "stopListening",
                                          "mode=\(cachedConnectionMode) inBackground=\(isInBackground)")
 
         SilentAudioKeepAlive.shared.stop()
         multicastRecoveryAttempts = 0
+        startGeneration += 1
         isListeningCot = false
         isReconnecting = false
         isStarting = false
@@ -3398,12 +3436,8 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
             object: nil
         )
         
-        if let group = multicastGroup {
-            group.stateUpdateHandler = nil
-            group.cancel()
-            multicastGroup = nil
-            print("Multicast group cancelled")
-        }
+        stopPathMonitoring()
+        tearDownMulticastGroup()
         
         if let listener = cotListener {
             listener.stateUpdateHandler = nil
@@ -3445,23 +3479,7 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
                 return
             }
             
-            if zmqHandler?.isConnected != true {
-                print("ZMQ connection lost, reconnecting...")
-                zmqHandler?.disconnect()
-                zmqHandler = nil
-                startZMQListening()
-                return
-            }
-            
-            // Just check if connection is valid, but don't resubscribe
-            zmqHandler?.verifySubscription { [weak self] isValid in
-                if !isValid {
-                    print("ZMQ connection invalid, reconnecting...")
-                    self?.zmqHandler?.disconnect()
-                    self?.zmqHandler = nil
-                    self?.startZMQListening()
-                }
-            }
+            zmqHandler?.connectIfNeeded()
         }
     }
     
@@ -3610,12 +3628,6 @@ extension CoTViewModel.CoTMessage {
 extension CoTViewModel {
     
     private func sendWebhookNotification(for message: CoTMessage) {
-        // Check rate limit
-        guard RateLimiterManager.shared.shouldAllowWebhook() else {
-            // Rate limited - skip this webhook
-            return
-        }
-        
         // Always drone detected for this branch (no FPV support)
         let event: WebhookEvent = .droneDetected
         
@@ -3753,14 +3765,8 @@ extension CoTViewModel {
             guard Settings.shared.mqttEnabled, let mqttClient = self.mqttClient else { return }
             
             // Check rate limit
-            let droneId = message.mac ?? message.uid
-            guard RateLimiterManager.shared.shouldAllowDronePublish(for: droneId) else {
-                // Rate limited - skip this publish
-                return
-            }
-            
-            guard RateLimiterManager.shared.shouldAllowMQTTPublish() else {
-                // Global MQTT rate limit hit
+            let droneId = message.uid
+            guard RateLimiterManager.shared.allowMQTT(id: droneId, alwaysAllowFirst: true) else {
                 return
             }
             
@@ -3786,13 +3792,12 @@ extension CoTViewModel {
     }
     
     /// Publish CoT XML to TAK server
-    func publishCoTToTAK(_ cotXML: String) {
+    func publishCoTToTAK(_ cotXML: String, id: String) {
         Task { @MainActor in
             guard Settings.shared.takEnabled, let takClient = self.takClient else { return }
-            
+
             // Check rate limit
-            guard RateLimiterManager.shared.shouldAllowTAKPublish() else {
-                // Rate limited - skip this publish
+            guard RateLimiterManager.shared.allowTAK(id: id, alwaysAllowFirst: true) else {
                 return
             }
             
@@ -3811,7 +3816,7 @@ extension CoTViewModel {
             guard let latestStatus = statusViewModel.statusMessages.last else { return }
             
             // Check rate limit
-            guard RateLimiterManager.shared.shouldAllowTAKPublish() else {
+            guard RateLimiterManager.shared.allowTAK(id: nil, alwaysAllowFirst: false) else {
                 return
             }
             
@@ -4294,18 +4299,18 @@ extension CoTViewModel {
                 droneId: aircraftId,
                 centerCoordinate: coordinate,
                 radius: distance,
-                rssi: Int(rssi)
+                rssi: Int(safe: rssi)
             )
         } else {
             self.alertRings.append(AlertRing(
                 droneId: aircraftId,
                 centerCoordinate: coordinate,
                 radius: distance,
-                rssi: Int(rssi)
+                rssi: Int(safe: rssi)
             ))
         }
         
-        print("Created/Updated alert ring for aircraft \(aircraft.displayName): radius \(Int(distance))m, RSSI: \(Int(rssi))dBFS")
+        print("Created/Updated alert ring for aircraft \(aircraft.displayName): radius \(Int(distance))m, RSSI: \(Int(safe: rssi))dBFS")
     }
     
     /// Send notification for nearby aircraft
@@ -4401,14 +4406,8 @@ extension CoTViewModel {
             let mqttBaseTopic = Settings.shared.mqttBaseTopic
             
             for aircraft in aircraft {
-                // Rate limit per aircraft
-                guard RateLimiterManager.shared.shouldAllowDronePublish(for: aircraft.hex) else {
+                guard RateLimiterManager.shared.allowMQTT(id: "aircraft-\(aircraft.hex)", alwaysAllowFirst: false) else {
                     continue
-                }
-                
-                // Global MQTT rate limit
-                guard RateLimiterManager.shared.shouldAllowMQTTPublish() else {
-                    break // Stop publishing if global limit hit
                 }
                 
                 do {
@@ -4435,14 +4434,8 @@ extension CoTViewModel {
             }
             
             for aircraft in aircraft {
-                // Rate limit per aircraft
-                guard RateLimiterManager.shared.shouldAllowDronePublish(for: aircraft.hex) else {
+                guard RateLimiterManager.shared.allowTAK(id: "aircraft-\(aircraft.hex)", alwaysAllowFirst: false) else {
                     continue
-                }
-                
-                // Global TAK rate limit
-                guard RateLimiterManager.shared.shouldAllowTAKPublish() else {
-                    break
                 }
                 
                 do {

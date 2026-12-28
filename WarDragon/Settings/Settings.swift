@@ -715,43 +715,48 @@ class Settings: ObservableObject {
     
     // MARK: - Rate Limiting Settings
     @AppStorage("rateLimitEnabled") var rateLimitEnabled = false {
-        didSet { objectWillChange.send() }
+        didSet { rateLimitsChanged() }
     }
-    
+
     @AppStorage("rateLimitDroneInterval") var rateLimitDroneInterval: Double = 1.0 {
-        didSet { objectWillChange.send() }
+        didSet { rateLimitsChanged() }
     }
-    
+
     @AppStorage("rateLimitDroneMaxPerMinute") var rateLimitDroneMaxPerMinute: Int = 30 {
-        didSet { objectWillChange.send() }
+        didSet { rateLimitsChanged() }
     }
-    
+
     @AppStorage("rateLimitMQTTMaxPerSecond") var rateLimitMQTTMaxPerSecond: Int = 10 {
-        didSet { objectWillChange.send() }
+        didSet { rateLimitsChanged() }
     }
-    
+
     @AppStorage("rateLimitMQTTBurstCount") var rateLimitMQTTBurstCount: Int = 20 {
-        didSet { objectWillChange.send() }
+        didSet { rateLimitsChanged() }
     }
-    
+
     @AppStorage("rateLimitMQTTBurstPeriod") var rateLimitMQTTBurstPeriod: Double = 5.0 {
-        didSet { objectWillChange.send() }
+        didSet { rateLimitsChanged() }
     }
-    
+
     @AppStorage("rateLimitTAKMaxPerSecond") var rateLimitTAKMaxPerSecond: Int = 5 {
-        didSet { objectWillChange.send() }
+        didSet { rateLimitsChanged() }
     }
-    
+
     @AppStorage("rateLimitTAKInterval") var rateLimitTAKInterval: Double = 0.5 {
-        didSet { objectWillChange.send() }
+        didSet { rateLimitsChanged() }
     }
-    
+
     @AppStorage("rateLimitWebhookMaxPerMinute") var rateLimitWebhookMaxPerMinute: Int = 20 {
-        didSet { objectWillChange.send() }
+        didSet { rateLimitsChanged() }
     }
-    
+
     @AppStorage("rateLimitWebhookInterval") var rateLimitWebhookInterval: Double = 2.0 {
-        didSet { objectWillChange.send() }
+        didSet { rateLimitsChanged() }
+    }
+
+    private func rateLimitsChanged() {
+        objectWillChange.send()
+        RateLimiterManager.shared.apply(rateLimitConfiguration)
     }
     
     var rateLimitConfiguration: RateLimitConfiguration {

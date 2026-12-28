@@ -68,45 +68,87 @@ struct WarDragonApp: App {
             return try ModelContainer(for: schema, configurations: [modelConfiguration])
         } catch {
             print("SwiftData initialization failed: \(error.localizedDescription)")
-            print("   Attempting recovery by resetting SwiftData store...")
-            
-            // Try to delete corrupted store and recreate
-            do {
-                let fileManager = FileManager.default
-                let appSupportURL = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-                let storeURL = appSupportURL.appendingPathComponent("default.store")
-                
-                // Remove corrupted store files
-                if fileManager.fileExists(atPath: storeURL.path) {
-                    try fileManager.removeItem(at: storeURL)
-                    print("   Removed corrupted store file")
+
+            if WarDragonApp.isStoreReadable() {
+                let moved = WarDragonApp.moveStoreAside()
+                if let container = try? ModelContainer(for: schema, configurations: [modelConfiguration]) {
+                    print("Opened a new store; previous files kept: \(moved.map(\.kept.lastPathComponent))")
+                    WarDragonApp.storeWarning = "Your saved detections could not be read, so a new database was started. The old file was kept on this device and nothing was deleted. You can restore a backup in Settings, Database Management."
+                    return container
                 }
-                
-                // Also remove WAL and SHM files if they exist
-                let walURL = appSupportURL.appendingPathComponent("default.store-wal")
-                let shmURL = appSupportURL.appendingPathComponent("default.store-shm")
-                try? fileManager.removeItem(at: walURL)
-                try? fileManager.removeItem(at: shmURL)
-                
-                // Try creating container again
-                let container = try ModelContainer(for: schema, configurations: [modelConfiguration])
-                print("Successfully recovered SwiftData store")
+                WarDragonApp.restoreStore(moved)
+            }
 
-                // Intentionally NOT resetting the migration flag. Resetting it
-                // caused ghost-drone re-imports from the legacy UserDefaults
-                // blob on every store-recovery. A salvage copy is preserved
-                // under DataMigration_LegacyEncounters_v1 — the UI must offer
-                // an explicit "Restore old encounters?" action via
-                // DataMigrationManager.restoreFromLegacySalvage.
-                print("   Store reset — encounters lost; user can opt-in to legacy salvage if present")
-
-                return container
+            WarDragonApp.isUsingTemporaryStore = true
+            WarDragonApp.storeWarning = "The database could not be opened. New detections will be lost when the app closes. Close the app fully and open it again."
+            let temporary = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+            do {
+                return try ModelContainer(for: schema, configurations: [temporary])
             } catch {
-                print("Recovery failed: \(error.localizedDescription)")
-                fatalError("Could not create or recover ModelContainer. This should never happen. Error: \(error)")
+                fatalError("Could not create an in-memory ModelContainer: \(error)")
             }
         }
     }()
+
+    static var isUsingTemporaryStore = false
+    private static var storeWarning: String?
+    @State private var shownStoreWarning: String?
+
+    private struct MovedFile {
+        let original: URL
+        let kept: URL
+    }
+
+    private static func isStoreReadable() -> Bool {
+        guard let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return false }
+        let store = directory.appendingPathComponent("default.store")
+        guard FileManager.default.fileExists(atPath: store.path) else { return true }
+        guard let handle = try? FileHandle(forReadingFrom: store) else { return false }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: 16)) != nil
+    }
+
+    private static func moveStoreAside() -> [MovedFile] {
+        let fileManager = FileManager.default
+        guard let directory = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return [] }
+        let stamp = Int(Date().timeIntervalSince1970)
+
+        return ["default.store", "default.store-wal", "default.store-shm"].compactMap { name in
+            let original = directory.appendingPathComponent(name)
+            let kept = directory.appendingPathComponent("unreadable-\(stamp)-\(name)")
+            guard fileManager.fileExists(atPath: original.path) else { return nil }
+            do {
+                try fileManager.moveItem(at: original, to: kept)
+                return MovedFile(original: original, kept: kept)
+            } catch {
+                print("Could not set aside \(name): \(error.localizedDescription)")
+                return nil
+            }
+        }
+    }
+
+    private static func restoreStore(_ moved: [MovedFile]) {
+        guard !moved.isEmpty else { return }
+        let fileManager = FileManager.default
+
+        if let directory = moved.first?.original.deletingLastPathComponent() {
+            for name in ["default.store-wal", "default.store-shm"] where !moved.contains(where: { $0.original.lastPathComponent == name }) {
+                try? fileManager.removeItem(at: directory.appendingPathComponent(name))
+            }
+        }
+
+        for file in moved {
+            do {
+                if fileManager.fileExists(atPath: file.original.path) {
+                    _ = try fileManager.replaceItemAt(file.original, withItemAt: file.kept)
+                } else {
+                    try fileManager.moveItem(at: file.kept, to: file.original)
+                }
+            } catch {
+                print("Could not restore \(file.original.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+    }
     
     var body: some Scene {
         WindowGroup {
@@ -115,7 +157,16 @@ struct WarDragonApp: App {
                 .environmentObject(statusViewModel)
                 .environmentObject(spectrumViewModel)
                 .environmentObject(cotViewModel)
+                .alert("Saved Detections", isPresented: Binding(
+                    get: { shownStoreWarning != nil },
+                    set: { if !$0 { shownStoreWarning = nil } }
+                )) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(shownStoreWarning ?? "")
+                }
                 .task {
+                    shownStoreWarning = Self.storeWarning
                     // Wire the SwiftData context BEFORE migration / any save path
                     // runs. ContentView.onAppear used to do this, but BG-launched
                     // sessions never appear, so saves silently dropped.
@@ -157,7 +208,12 @@ struct WarDragonApp: App {
         let context = modelContainer.mainContext
         let migrationManager = DataMigrationManager.shared
         print("Migration Status: \(migrationManager.migrationStatus)")
-        
+
+        guard !Self.isUsingTemporaryStore else {
+            print("Skipping migration while the database is unavailable")
+            return
+        }
+
         guard migrationManager.needsMigration else {
             print("No migration needed - data already in SwiftData")
             DroneStorageManager.shared.loadFromStorage()
@@ -379,9 +435,19 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         return 0
     }
 
+    private var foregroundCacheCapacity: (memory: Int, disk: Int)?
+
     @objc private func appMovingToBackground() {
         print("App moving to background")
         BackgroundDiagnostics.shared.log(.lifecycle, "entered background", "")
+
+        MainActor.assumeIsolated {
+            BackgroundManager.shared.startBackgroundProcessing()
+        }
+
+        if foregroundCacheCapacity == nil {
+            foregroundCacheCapacity = (URLCache.shared.memoryCapacity, URLCache.shared.diskCapacity)
+        }
 
         Task { @MainActor in
             let memoryBefore = getMemoryUsage()
@@ -425,8 +491,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 UserDefaults.standard.synchronize()
                 
                 ZMQHandler.shared.setBackgroundMode(true)
-                BackgroundManager.shared.startBackgroundProcessing()
-                print("Background monitoring enabled with task rotation")
+                print("Background monitoring enabled")
             } else {
                 print("App entering background - NOT monitoring (user not listening or bg disabled)")
                 BackgroundDiagnostics.shared.log(.lifecycle, "background monitoring off",
@@ -443,6 +508,12 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         BackgroundDiagnostics.shared.reportForegroundGap()
         BackgroundDiagnostics.shared.log(.lifecycle, "returned to foreground", "")
 
+        if let capacity = foregroundCacheCapacity {
+            URLCache.shared.memoryCapacity = capacity.memory
+            URLCache.shared.diskCapacity = capacity.disk
+            foregroundCacheCapacity = nil
+        }
+
         Task { @MainActor in
             ZMQHandler.shared.setBackgroundMode(false)
             
@@ -458,7 +529,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     private func registerBGTasks() {
         bgIDs.forEach { id in
             BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { task in
-                self.handleBGTask(task as! BGProcessingTask)
+                self.handleBGTask(task)
             }
         }
     }
@@ -481,25 +552,32 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         try? BGTaskScheduler.shared.submit(req)
     }
 
-    private func handleBGTask(_ task: BGProcessingTask) {
+    private func handleBGTask(_ task: BGTask) {
         BackgroundDiagnostics.shared.log(.bgtask, "BGProcessingTask fired", task.identifier)
         scheduleBGTask(id: task.identifier, delay: 15*60)
 
-        task.expirationHandler = {
-            BackgroundDiagnostics.shared.log(.bgtask, "BGProcessingTask expired", task.identifier)
-            BackgroundDiagnostics.shared.flush()
-            BackgroundManager.shared.stopBackgroundProcessing(stopKeepAlive: false)
-            task.setTaskCompleted(success: false)
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                BackgroundManager.shared.startBackgroundProcessing()
+                SwiftDataStorageManager.shared.forceSave()
+                BackgroundDiagnostics.shared.flush()
+            }
+            task.setTaskCompleted(success: true)
+            if WarDragonApp.isUsingTemporaryStore
+                && !Settings.shared.isListening
+                && UIApplication.shared.applicationState == .background {
+                exit(0)
+            }
         }
-        BackgroundManager.shared.startBackgroundProcessing(useBackgroundTask: false)
     }
-    
+
     func applicationWillTerminate(_ application: UIApplication) {
-        BackgroundDiagnostics.shared.log(.lifecycle, "app terminating", "")
-        BackgroundDiagnostics.shared.flush()
-        Task { @MainActor in
+        MainActor.assumeIsolated {
+            SwiftDataStorageManager.shared.forceSave()
             Settings.shared.isListening = false
         }
+        BackgroundDiagnostics.shared.log(.lifecycle, "app terminating", "")
+        BackgroundDiagnostics.shared.flush()
         ZMQHandler.shared.disconnect()
     }
 

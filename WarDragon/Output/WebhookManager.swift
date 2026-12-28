@@ -486,7 +486,11 @@ class WebhookManager: ObservableObject {
             
             // Send to each enabled webhook
             for config in enabledConfigs {
+                let delay = RateLimiterManager.shared.reserveWebhookDelay()
                 Task {
+                    if delay > 0 {
+                        try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    }
                     await self.deliverWebhook(config: config, payload: payload)
                 }
             }

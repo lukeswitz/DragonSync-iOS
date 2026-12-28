@@ -44,7 +44,7 @@ final class StoredDroneEncounter {
     
     // Computed property for compatibility with legacy code
     var flightPath: [FlightPathPoint] {
-        flightPoints.map { point in
+        flightPoints.sorted { $0.timestamp < $1.timestamp }.map { point in
             FlightPathPoint(
                 latitude: point.latitude,
                 longitude: point.longitude,

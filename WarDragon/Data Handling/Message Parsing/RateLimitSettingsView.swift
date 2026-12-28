@@ -44,7 +44,7 @@ struct RateLimitSettingsView: View {
             } header: {
                 Label("Rate Limiting", systemImage: "speedometer")
             } footer: {
-                Text("Throttle message publishing to reduce CPU usage and network bandwidth")
+                Text("Limits how often detections are sent out over MQTT, TAK and webhooks. Every detection is still shown and stored. To change how many flight points are kept, use Flight Path Storage in Settings.")
             }
             
             if settings.rateLimitEnabled {
@@ -85,8 +85,10 @@ struct RateLimitSettingsView: View {
                     
                     Stepper("Max Per Minute: \(settings.rateLimitDroneMaxPerMinute)", 
                             value: $settings.rateLimitDroneMaxPerMinute, 
-                            in: 10...120, 
+                            in: 10...120,
                             step: 5)
+
+                    effectiveLimit(settings.rateLimitConfiguration.droneRules, "per drone, on MQTT and TAK. Extra updates are skipped, but a new drone is always sent right away")
                 }
                 
                 Section("MQTT Limits") {
@@ -111,8 +113,10 @@ struct RateLimitSettingsView: View {
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
+
+                    effectiveLimit(settings.rateLimitConfiguration.mqttRules, "for all MQTT detections. Extra updates are skipped, but new drones are always sent")
                 }
-                
+
                 Section("TAK Server Limits") {
                     Stepper("Max Per Second: \(settings.rateLimitTAKMaxPerSecond)", 
                             value: $settings.rateLimitTAKMaxPerSecond, 
@@ -130,6 +134,8 @@ struct RateLimitSettingsView: View {
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
+
+                    effectiveLimit(settings.rateLimitConfiguration.takRules, "for all TAK messages. Extra updates are skipped, but new drones are always sent")
                 }
                 
                 Section("Webhook Limits") {
@@ -150,6 +156,8 @@ struct RateLimitSettingsView: View {
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
+
+                    effectiveLimit(settings.rateLimitConfiguration.webhookRules, "for all webhooks. Extra ones wait their turn, and retries after a failure are not counted")
                 }
                 
                 Section("Statistics") {
@@ -211,21 +219,28 @@ struct RateLimitSettingsView: View {
         .onAppear {
             detectCurrentPreset()
         }
+        .onChange(of: settings.rateLimitConfiguration) {
+            detectCurrentPreset()
+        }
+    }
+
+    private func effectiveLimit(_ rules: [RateRule], _ scope: String) -> some View {
+        Text("Both limits apply and the stricter one wins: up to \(RateLimitConfiguration.sustainedPerMinute(rules)) per minute \(scope).")
+            .font(.caption)
+            .foregroundColor(.secondary)
     }
     
     // MARK: - Preset Handling
     
     private func applyPreset(_ preset: RateLimitPreset?) {
-        guard let preset = preset, let config = preset.config else { return }
+        guard let preset = preset, let config = preset.config?.with(enabled: settings.rateLimitEnabled),
+              config != settings.rateLimitConfiguration else { return }
         settings.updateRateLimitConfiguration(config)
-        Task {
-            await RateLimiterManager.shared.updateConfiguration(config)
-        }
     }
     
     private func detectCurrentPreset() {
-        let current = settings.rateLimitConfiguration
-        
+        let current = settings.rateLimitConfiguration.with(enabled: false)
+
         if current == .conservative {
             selectedPreset = .conservative
         } else if current == .balanced {

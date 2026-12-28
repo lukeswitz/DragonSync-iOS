@@ -401,7 +401,8 @@ struct DatabaseManagementView: View {
             
             // Perform restore
             try migrationManager.restoreFromBackup(backupURL: fileURL, modelContext: modelContext)
-            
+            SwiftDataStorageManager.shared.reloadDoNotTrack()
+
             // Get new stats
             await loadStats()
             let encountersAfter = stats?.encounterCount ?? 0

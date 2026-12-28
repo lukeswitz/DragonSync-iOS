@@ -1843,7 +1843,7 @@ class CoTMessageParser: NSObject, XMLParserDelegate {
                    // Extract RSSI from FPV format
                    if let rssiMatch = trimmed.range(of: "RSSI: ([-]?\\d+(?:\\.\\d+)?)dBm", options: .regularExpression) {
                        let rssiStr = trimmed[rssiMatch].replacingOccurrences(of: "RSSI: ", with: "").replacingOccurrences(of: "dBm", with: "")
-                       rssi = Int(Double(rssiStr) ?? 0)
+                       rssi = Int(safe: Double(rssiStr) ?? 0)
                    }
                    
                    // Extract frequency

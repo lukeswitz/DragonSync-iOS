@@ -236,7 +236,7 @@ public final class DroneSignatureGenerator {
         
         return ProximityWarning(
             droneId: signature.primaryId.id,
-            rssi: Int(rssi),
+            rssi: Int(safe: rssi),
             distance: calculateDistance(rssi),
             timestamp: Date(),
             isApproaching: isApproaching
@@ -333,7 +333,8 @@ public final class DroneSignatureGenerator {
     
     private func calculateSpeedsBetweenPoints(_ signatures: [DroneSignature]) -> [Double] {
         var speeds: [Double] = []
-        
+        guard signatures.count > 1 else { return speeds }
+
         for i in 1..<signatures.count {
             let prev = signatures[i-1]
             let curr = signatures[i]
@@ -689,8 +690,8 @@ public final class DroneSignatureGenerator {
         
         signalStrength = (message["rssi"] as? NSNumber)?.doubleValue ?? 0.0
         
-        let lat = Double(message["lat"] as? String ?? "0.0")!
-        let lon = Double(message["lon"] as? String ?? "0.0")!
+        let lat = Double(message["lat"] as? String ?? "0.0") ?? 0.0
+        let lon = Double(message["lon"] as? String ?? "0.0") ?? 0.0
         
         if lat != 0.0 && lon != 0.0, let monitorLoc = monitorLocation {
             let droneCoord = CLLocationCoordinate2D(latitude: lat, longitude: lon)

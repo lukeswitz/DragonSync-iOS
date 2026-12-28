@@ -198,7 +198,7 @@ class SwiftDataStorageManager: ObservableObject {
                 SwiftDataStorageManager.shared.saveIfNeeded()
             }
         }
-        RunLoop.main.add(timer, forMode: .default)
+        RunLoop.main.add(timer, forMode: .common)
         return timer
     }
     
@@ -469,9 +469,9 @@ class SwiftDataStorageManager: ObservableObject {
                 heightConsistencyScore: nil
             )
             
-            let lastValidPoint = encounter.flightPoints.last(where: { 
-                !($0.latitude == 0 && $0.longitude == 0) && !$0.isProximityPoint 
-            })
+            let lastValidPoint = encounter.flightPoints.lazy.filter {
+                !($0.latitude == 0 && $0.longitude == 0) && !$0.isProximityPoint
+            }.max { $0.timestamp < $1.timestamp }
             
             if let lastPoint = lastValidPoint {
                 let distance = calculateDistance(
@@ -498,15 +498,11 @@ class SwiftDataStorageManager: ObservableObject {
 
         // Add proximity point if no flight point added
         if !didAddPoint, let rssi = message.rssi, rssi != 0 {
-            if let monitorStatus = monitorStatus {
+            if let monitorStatus = monitorStatus,
+               !(monitorStatus.gpsData.latitude == 0 && monitorStatus.gpsData.longitude == 0) {
                 let monitorLat = monitorStatus.gpsData.latitude
                 let monitorLon = monitorStatus.gpsData.longitude
-                
-                guard !(monitorLat == 0 && monitorLon == 0) else {
-                    logger.warning("Skipping proximity point for \(droneId) - monitor has no GPS location (0/0)")
-                    return
-                }
-                
+
                 let currentCount = Int(encounter.metadata["totalDetections"] ?? "0") ?? 0
                 encounter.metadata["totalDetections"] = "\(currentCount + 1)"
                 
@@ -559,7 +555,7 @@ class SwiftDataStorageManager: ObservableObject {
             
             // Track historical operator movement
             let shouldAddOpLocation: Bool
-            if let lastOpLocation = encounter.operatorLocations.last {
+            if let lastOpLocation = encounter.operatorLocations.max(by: { $0.timestamp < $1.timestamp }) {
                 let dist = calculateDistance(
                     from: CLLocationCoordinate2D(latitude: lastOpLocation.latitude, longitude: lastOpLocation.longitude),
                     to: CLLocationCoordinate2D(latitude: pilotLat, longitude: pilotLon)
@@ -581,9 +577,10 @@ class SwiftDataStorageManager: ObservableObject {
                 
                 // Limit operator location history
                 if encounter.operatorLocations.count > 100 {
-                    let toRemove = Array(encounter.operatorLocations.prefix(20))
+                    let toRemove = Array(encounter.operatorLocations.sorted { $0.timestamp < $1.timestamp }.prefix(20))
+                    let removedIds = Set(toRemove.map { ObjectIdentifier($0) })
+                    encounter.operatorLocations.removeAll { removedIds.contains(ObjectIdentifier($0)) }
                     toRemove.forEach { context.delete($0) }
-                    encounter.operatorLocations.removeFirst(20)
                 }
             }
         }
@@ -599,7 +596,7 @@ class SwiftDataStorageManager: ObservableObject {
             
             // Track home location changes (different from operator - home shouldn't move much)
             let shouldAddHomeLocation: Bool
-            if let lastHomeLocation = encounter.homeLocations.last {
+            if let lastHomeLocation = encounter.homeLocations.max(by: { $0.timestamp < $1.timestamp }) {
                 let dist = calculateDistance(
                     from: CLLocationCoordinate2D(latitude: lastHomeLocation.latitude, longitude: lastHomeLocation.longitude),
                     to: CLLocationCoordinate2D(latitude: homeLat, longitude: homeLon)
@@ -620,9 +617,10 @@ class SwiftDataStorageManager: ObservableObject {
                 
                 // Limit home location history
                 if encounter.homeLocations.count > 50 {
-                    let toRemove = Array(encounter.homeLocations.prefix(10))
+                    let toRemove = Array(encounter.homeLocations.sorted { $0.timestamp < $1.timestamp }.prefix(10))
+                    let removedIds = Set(toRemove.map { ObjectIdentifier($0) })
+                    encounter.homeLocations.removeAll { removedIds.contains(ObjectIdentifier($0)) }
                     toRemove.forEach { context.delete($0) }
-                    encounter.homeLocations.removeFirst(10)
                 }
             }
         }
@@ -640,7 +638,7 @@ class SwiftDataStorageManager: ObservableObject {
         
         if let rssi = message.rssi, rssi != 0 {
             let shouldAdd: Bool
-            if let lastSig = encounter.signatures.last {
+            if let lastSig = encounter.signatures.max(by: { $0.timestamp < $1.timestamp }) {
                 let rssiDelta = abs(Double(rssi) - lastSig.rssi)
                 let timeGap = Date().timeIntervalSince1970 - lastSig.timestamp
                 shouldAdd = rssiDelta > 3.0 || timeGap > 5.0
@@ -686,9 +684,10 @@ class SwiftDataStorageManager: ObservableObject {
                 encounter.signatures.append(sig)
                 
                 if encounter.signatures.count > 500 {
-                    let toRemove = Array(encounter.signatures.prefix(100))
+                    let toRemove = Array(encounter.signatures.sorted { $0.timestamp < $1.timestamp }.prefix(100))
+                    let removedIds = Set(toRemove.map { ObjectIdentifier($0) })
+                    encounter.signatures.removeAll { removedIds.contains(ObjectIdentifier($0)) }
                     toRemove.forEach { context.delete($0) }
-                    encounter.signatures.removeFirst(100)
                 }
             }
         }
@@ -984,36 +983,45 @@ class SwiftDataStorageManager: ObservableObject {
     }
     
     private var doNotTrackCache = Set<String>()
-    
+    private var storedDoNotTrack: Set<String>?
+
+    private func baseIdentifier(_ id: String) -> String {
+        id.replacingOccurrences(of: "drone-", with: "").replacingOccurrences(of: "fpv-", with: "")
+    }
+
+    func reloadDoNotTrack() {
+        storedDoNotTrack = nil
+    }
+
+    private func loadedDoNotTrack() -> Set<String> {
+        if let storedDoNotTrack { return storedDoNotTrack }
+        guard let context = modelContext else { return [] }
+        do {
+            let blocked = Set(try context.fetch(FetchDescriptor<StoredDroneEncounter>())
+                .filter { $0.metadata["doNotTrack"] == "true" }
+                .map { baseIdentifier($0.id) })
+            storedDoNotTrack = blocked
+            return blocked
+        } catch {
+            logger.error("Failed to load do not track list: \(error.localizedDescription)")
+            return []
+        }
+    }
+
     func isMarkedAsDoNotTrack(id: String) -> Bool {
-        if doNotTrackCache.contains(id) {
+        let baseId = baseIdentifier(id)
+        if doNotTrackCache.contains(id) || doNotTrackCache.contains(baseId) {
             return true
         }
-        
-        let baseId = id.replacingOccurrences(of: "drone-", with: "").replacingOccurrences(of: "fpv-", with: "")
-        
-        if doNotTrackCache.contains(baseId) {
-            doNotTrackCache.insert(id)
+
+        guard loadedDoNotTrack().contains(baseId) else { return false }
+
+        let candidates = Set([id, baseId, "drone-\(baseId)", "fpv-\(baseId)", "drone-\(id)", "fpv-\(id)"])
+        if candidates.contains(where: { getEncounterSafely(id: $0)?.metadata["doNotTrack"] == "true" }) {
             return true
         }
-        
-        guard let encounter = getEncounterSafely(id: id) else {
-            if baseId != id, let baseEncounter = getEncounterSafely(id: baseId) {
-                if baseEncounter.metadata["doNotTrack"] == "true" {
-                    doNotTrackCache.insert(id)
-                    doNotTrackCache.insert(baseId)
-                    return true
-                }
-            }
-            return false
-        }
-        
-        if encounter.metadata["doNotTrack"] == "true" {
-            doNotTrackCache.insert(id)
-            doNotTrackCache.insert(baseId)
-            return true
-        }
-        
+
+        storedDoNotTrack?.remove(baseId)
         return false
     }
     

@@ -213,12 +213,16 @@ class TAKClient: ObservableObject {
             do {
                 try await establishConnection()
                 
-                await withTaskCancellationHandler {
-                    try? await Task.sleep(nanoseconds: UInt64.max)
-                } onCancel: {
+                while !Task.isCancelled && state == .connected {
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
                 }
-                
+
+                if !Task.isCancelled {
+                    logger.warning("TAK connection lost, reconnecting")
+                }
+
             } catch {
+                guard !Task.isCancelled else { break }
                 let delay = calculateReconnectDelay()
                 logger.warning("Connection failed: \(error.localizedDescription, privacy: .public). Retrying in \(delay, privacy: .public)s...")
                 
@@ -267,18 +271,18 @@ class TAKClient: ObservableObject {
         }
         
         let newConnection = NWConnection(to: endpoint, using: parameters)
-        newConnection.stateUpdateHandler = { [weak self] newState in
+        newConnection.stateUpdateHandler = { [weak self, weak newConnection] newState in
             Task { @MainActor in
-                await self?.handleStateChange(newState)
+                guard let self, let newConnection, self.connection === newConnection else { return }
+                await self.handleStateChange(newState)
             }
         }
-        
+
+        let previous = connection
+        connection = newConnection
+        previous?.cancel()
         newConnection.start(queue: .global(qos: .userInitiated))
-        
-        await MainActor.run {
-            self.connection = newConnection
-        }
-        
+
         try await waitForConnection()
         await flushMessageQueue()
         

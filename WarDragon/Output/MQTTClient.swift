@@ -64,8 +64,11 @@ class MQTTClient: ObservableObject {
     
     // MARK: - Initialization
     
-    init(configuration: MQTTConfiguration) {
+    private let clientIDSuffix: String
+
+    init(configuration: MQTTConfiguration, clientIDSuffix: String = "") {
         self.configuration = configuration
+        self.clientIDSuffix = clientIDSuffix
     }
     
     deinit {
@@ -277,14 +280,18 @@ class MQTTClient: ObservableObject {
                 // Flush queued messages
                 await flushMessageQueue()
                 
-                // Wait for connection to fail before retrying
-                await withTaskCancellationHandler {
-                    try? await Task.sleep(nanoseconds: UInt64.max)
-                } onCancel: {
-                    // Cancelled by disconnect() or deinit
+                reconnectAttempts = 0
+
+                while !Task.isCancelled && state == .connected {
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
                 }
-                
+
+                if !Task.isCancelled {
+                    logger.warning("MQTT connection lost, reconnecting")
+                }
+
             } catch {
+                guard !Task.isCancelled else { break }
                 let delay = calculateReconnectDelay(attempts: reconnectAttempts)
                 logger.warning("Connection failed: \(error.localizedDescription). Retrying in \(delay)s...")
                 
@@ -310,19 +317,19 @@ class MQTTClient: ObservableObject {
             self.state = .connecting
         }
         
-        let clientID = "wardragon_\(UIDevice.current.identifierForVendor?.uuidString ?? UUID().uuidString)"
-        
+        let clientID = "wardragon_\(UIDevice.current.identifierForVendor?.uuidString ?? UUID().uuidString)\(clientIDSuffix)"
+
         let mqtt = CocoaMQTT(clientID: clientID, host: configuration.host, port: UInt16(configuration.port))
         mqtt.username = configuration.username
         mqtt.password = configuration.password
-        mqtt.keepAlive = UInt16(configuration.keepalive)
+        mqtt.keepAlive = UInt16(clamping: configuration.keepalive)
         mqtt.cleanSession = configuration.cleanSession
         mqtt.enableSSL = configuration.useTLS
         
         // Set up callbacks (CocoaMQTT 1.3.2 style)
         mqtt.didConnectAck = { [weak self] mqtt, ack in
             Task { @MainActor in
-                guard let self = self else { return }
+                guard let self = self, self.mqtt === mqtt else { return }
                 if ack == .accept {
                     self.logger.info("MQTT connected")
                     self.state = .connected
@@ -335,7 +342,7 @@ class MQTTClient: ObservableObject {
         
         mqtt.didDisconnect = { [weak self] mqtt, error in
             Task { @MainActor in
-                guard let self = self else { return }
+                guard let self = self, self.mqtt === mqtt else { return }
                 self.logger.warning("MQTT disconnected: \(error?.localizedDescription ?? "unknown")")
                 self.state = .disconnected
             }
@@ -346,10 +353,10 @@ class MQTTClient: ObservableObject {
         }
         
         // Store and connect
-        await MainActor.run {
-            self.mqtt = mqtt
-        }
-        
+        let previous = self.mqtt
+        self.mqtt = mqtt
+        previous?.disconnect()
+
         _ = mqtt.connect()
         
         // Wait for connection
