@@ -200,7 +200,7 @@ Scroll down to see the list of drones.
 1. The dot shows the signal strength. It is green above -60 dBm, yellow above -80 dBm and red below that. After 30 seconds without a message it turns yellow, and after 2 minutes it turns gray.
 2. Tap the row to open the drone's details. Press and hold it for **Stop Tracking** and **Delete from History**.
 3. Swipe the row to the left and tap **Stop** to ignore the drone. The app keeps its history but drops every new message from it, even after a restart. To undo this, open the drone in **History** and choose **…** → **Resume Tracking**.
-4. **Delete** removes the drone and its history without asking first. A full swipe does the same. The app ignores the drone until you restart it.
+4. **Delete** asks you to confirm, then removes the drone and its history. A full swipe does the same. A drone that is still sending comes back as a new detection.
 
 </td>
 </tr>

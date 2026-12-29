@@ -326,6 +326,7 @@ struct MessageRow: View, Equatable {
         
         for id in possibleIds {
             SwiftDataStorageManager.shared.deleteEncounter(id: id)
+            SwiftDataStorageManager.shared.clearDoNotTrack(id: id)
         }
     }
 
@@ -1412,12 +1413,12 @@ struct MessageRow: View, Equatable {
     
     @ViewBuilder
     private var swipeActionItems: some View {
-        Button(role: .destructive) {
-            removeDroneFromTracking()
-            deleteDroneFromStorage()
+        Button {
+            showingDeleteConfirmation = true
         } label: {
             Label("Delete", systemImage: "trash")
         }
+        .tint(.red)
         
         Button {
             removeDroneFromTracking()
