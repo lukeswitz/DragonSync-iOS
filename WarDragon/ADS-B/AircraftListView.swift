@@ -111,6 +111,7 @@ struct AircraftListView: View {
                 Button(action: {
                     withAnimation {
                         cotViewModel.clearAircraftTracks()
+                        DetectionActivity.shared.reset(.aircraft)
                     }
                 }) {
                     Label("Clear All", systemImage: "xmark.bin.fill")

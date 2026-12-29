@@ -146,7 +146,7 @@ struct StatusConnectionHeaderView: View {
             
             // Connection quality indicator
             HStack {
-                Text("Connection Reliablity:")
+                Text("Connection Reliability:")
                     .font(.system(.caption, design: .monospaced))
                     .foregroundColor(.secondary)
                 

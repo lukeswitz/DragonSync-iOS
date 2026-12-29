@@ -34,7 +34,7 @@ struct MQTTSettingsView: View {
                     HStack {
                         Text("Port")
                         Spacer()
-                        TextField("Port", value: $settings.mqttPort, format: .number)
+                        TextField("Port", value: $settings.mqttPort, format: .number.grouping(.never))
                             .keyboardType(.numberPad)
                             .multilineTextAlignment(.trailing)
                             .frame(width: 80)

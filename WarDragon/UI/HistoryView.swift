@@ -934,6 +934,14 @@ struct StoredEncountersView: View {
                         }
                         .disabled(dronePath.count < 2)
 
+                        if encounter.metadata["doNotTrack"] == "true" {
+                            Button {
+                                SwiftDataStorageManager.shared.clearDoNotTrack(id: encounter.id)
+                            } label: {
+                                Label("Resume Tracking", systemImage: "eye")
+                            }
+                        }
+
                         Divider()
 
                         Toggle("Show Flight Path", isOn: $showFlightPath)

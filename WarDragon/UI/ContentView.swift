@@ -36,6 +36,7 @@ struct ContentView: View {
     @State private var showDeleteAllConfirmation = false
     @State private var detectionMode: DetectionMode = .drones
     @State private var showUnifiedMap = false
+    @State private var openedDrone: CoTViewModel.CoTMessage?
     @State private var showAdsbAutoDisabledAlert = false
     @State private var adsbDisabledReason = ""
     @State private var unreadDetectionCount = 0
@@ -216,6 +217,9 @@ struct ContentView: View {
             .navigationDestination(isPresented: $showUnifiedMap) {
                 unifiedMapDestination
             }
+            .sheet(item: $openedDrone) { opened in
+                droneDetails(for: opened)
+            }
         }
         .tabItem {
             Label(tabLabel, systemImage: tabIcon)
@@ -265,6 +269,23 @@ struct ContentView: View {
     }
     
     // MARK: - Detections Tab Components
+
+    private func droneDetails(for opened: CoTViewModel.CoTMessage) -> some View {
+        NavigationStack {
+            DroneDetailView(
+                message: cotViewModel.parsedMessages.first { $0.uid == opened.uid } ?? opened,
+                flightPath: DetectionViewCache.shared.flightPath(for: opened.uid),
+                cotViewModel: cotViewModel
+            )
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") {
+                        openedDrone = nil
+                    }
+                }
+            }
+        }
+    }
     
     @ViewBuilder
     private var detectionModePicker: some View {
@@ -364,7 +385,8 @@ struct ContentView: View {
                         MessageRow(
                             message: item,
                             cotViewModel: cotViewModel,
-                            isCompact: true
+                            isCompact: true,
+                            onOpenDetails: { openedDrone = item }
                         )
                         .id(item.uid)
                     }
@@ -440,6 +462,7 @@ struct ContentView: View {
     private var aircraftMenuItems: some View {
         Button(action: {
             cotViewModel.aircraftTracks.removeAll()
+            DetectionActivity.shared.reset(.aircraft)
             
             // Update unread tracking
             lastViewedAircraftCount = 0
@@ -686,7 +709,8 @@ struct ContentView: View {
                     MessageRow(
                         message: item,
                         cotViewModel: cotViewModel,
-                        isCompact: true
+                        isCompact: true,
+                        onOpenDetails: { openedDrone = item }
                     )
                     .id(item.uid)
                 }
@@ -797,6 +821,7 @@ struct ContentView: View {
     }
     
     private func clearDrones() {
+        DetectionActivity.shared.reset(.drone)
         cotViewModel.parsedMessages.removeAll()
         cotViewModel.droneSignatures.removeAll()
         cotViewModel.macIdHistory.removeAll()
@@ -811,6 +836,7 @@ struct ContentView: View {
     }
     
     private func stopDroneTracking() {
+        DetectionActivity.shared.reset(.drone)
         cotViewModel.parsedMessages.removeAll()
         cotViewModel.droneSignatures.removeAll()
         cotViewModel.alertRings.removeAll()
@@ -824,6 +850,7 @@ struct ContentView: View {
     
     private func deleteAllHistory() {
         droneStorage.deleteAllEncounters()
+        DetectionActivity.shared.reset(.drone)
         cotViewModel.parsedMessages.removeAll()
         cotViewModel.droneSignatures.removeAll()
         cotViewModel.macIdHistory.removeAll()

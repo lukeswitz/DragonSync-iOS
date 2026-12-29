@@ -263,7 +263,7 @@ struct DroneDetailView: View {
                         }
                     }
 
-                    if let lat = Double(message.homeLat),
+                    if showAllLocations, let lat = Double(message.homeLat),
                        let lon = Double(message.homeLon),
                        lat != 0 || lon != 0 {
                         Annotation("Takeoff", coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon)) {
@@ -278,7 +278,7 @@ struct DroneDetailView: View {
                         }
                     }
 
-                    if let plat = Double(message.pilotLat),
+                    if showAllLocations, let plat = Double(message.pilotLat),
                        let plon = Double(message.pilotLon),
                        plat != 0 || plon != 0 {
                         Annotation("Pilot", coordinate: CLLocationCoordinate2D(latitude: plat, longitude: plon)) {
@@ -311,6 +311,11 @@ struct DroneDetailView: View {
                 refreshFlightPath()
                 refreshAlertRings()
             }
+            .onChange(of: message.lastUpdated) {
+                refreshFlightPath()
+                refreshAlertRings()
+                keepDroneInView()
+            }
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name("DroneInfoUpdated"))) { _ in
                 refreshFlightPath()
             }
@@ -334,6 +339,20 @@ struct DroneDetailView: View {
             }
         if !same {
             resolvedFlightPath = stored
+        }
+    }
+
+    private func keepDroneInView() {
+        guard !message.isFPVDetection, !mapCameraPosition.positionedByUser,
+              let drone = message.coordinate, let region = mapCameraPosition.region else { return }
+        let isInView = abs(drone.latitude - region.center.latitude) < region.span.latitudeDelta * 0.45
+            && abs(drone.longitude - region.center.longitude) < region.span.longitudeDelta * 0.45
+        guard !isInView else { return }
+        let shown = showAllLocations
+            ? Self.getAllRelevantCoordinates(message: message, flightPath: resolvedFlightPath)
+            : resolvedFlightPath + [drone]
+        withAnimation {
+            mapCameraPosition = .region(Self.calculateRegionForCoordinates(shown))
         }
     }
 

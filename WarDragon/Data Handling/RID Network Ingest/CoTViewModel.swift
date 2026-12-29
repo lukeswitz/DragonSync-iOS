@@ -876,8 +876,27 @@ class CoTViewModel: ObservableObject, @unchecked Sendable {
             self.uiRefreshPending = true
             try? await Task.sleep(nanoseconds: UInt64(self.uiRefreshInterval * 1_000_000_000))
             self.uiRefreshPending = false
+            self.recordActivity()
             self.objectWillChange.send()
         }
+    }
+
+    @MainActor
+    private func recordActivity() {
+        let now = Date()
+        let oldest = now.addingTimeInterval(-24 * 3600)
+        DetectionActivity.shared.record(
+            parsedMessages.map { message in
+                let observed = message.observedAt.map(Date.init(timeIntervalSince1970:))
+                let date = observed.flatMap { (oldest...now).contains($0) ? $0 : nil } ?? message.lastUpdated
+                return .init(id: message.uid, rssi: message.normalizedRSSI, date: date)
+            },
+            as: .drone
+        )
+        DetectionActivity.shared.record(
+            aircraftTracks.map { .init(id: $0.hex, rssi: $0.rssi, date: $0.lastSeen) },
+            as: .aircraft
+        )
     }
 
     /// Update cached settings values - call this when settings change

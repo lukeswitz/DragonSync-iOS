@@ -60,137 +60,54 @@ struct DetectionsStatsView: View {
         var xAxisStrideCount: Int {
             switch self {
             case .sixMinutes: return 2      // Every 2 minutes
-            case .thirtyMinutes: return 5   // Every 5 minutes
-            case .oneHour: return 10        // Every 10 minutes
-            case .threeHours: return 30     // Every 30 minutes
-            case .sixHours: return 1        // Every 1 hour
-            case .twelveHours: return 2     // Every 2 hours
-            case .twentyFourHours: return 4 // Every 4 hours
+            case .thirtyMinutes: return 10  // Every 10 minutes
+            case .oneHour: return 20        // Every 20 minutes
+            case .threeHours: return 60     // Every hour
+            case .sixHours: return 2        // Every 2 hours
+            case .twelveHours: return 4     // Every 4 hours
+            case .twentyFourHours: return 8 // Every 8 hours
             }
         }
     }
     
-    // Real-time timeline data - computed from current detections
-    // Time range and bucket size determined by selectedTimeRange
+    private var buckets: [(start: Date, end: Date)] {
+        let duration = selectedTimeRange.timeInterval / Double(selectedTimeRange.bucketCount)
+        let last = (Date().timeIntervalSince1970 / duration).rounded(.up) * duration
+        return (0..<selectedTimeRange.bucketCount).map { i in
+            let end = last - Double(selectedTimeRange.bucketCount - 1 - i) * duration
+            return (Date(timeIntervalSince1970: end - duration), Date(timeIntervalSince1970: end))
+        }
+    }
+
+    private var chartDomain: ClosedRange<Date> {
+        buckets[0].start...Date()
+    }
+
     private var timelineData: [TimelineDataPoint] {
         let now = Date()
-        let timeWindow = selectedTimeRange.timeInterval
-        let bucketCount = selectedTimeRange.bucketCount
-        let bucketDuration = timeWindow / Double(bucketCount)
-        
-        // Create time buckets going back 6 minutes
-        let buckets: [(start: Date, end: Date)] = (0..<bucketCount).map { i in
-            let start = now.addingTimeInterval(-timeWindow + Double(i) * bucketDuration)
-            let end = now.addingTimeInterval(-timeWindow + Double(i + 1) * bucketDuration)
-            return (start, end)
-        }
-        
-        // Count detections in each bucket based on when they were observed
         return buckets.map { bucket in
-            // For drones: Count how many were observed in this time bucket
-            var droneCount = 0
-            if detectionMode == .drones || detectionMode == .both {
-                droneCount = cotViewModel.parsedMessages.filter { message in
-                    // Use observedAt timestamp (when the detection was actually captured by hardware)
-                    if let observedAt = message.observedAt {
-                        let timestamp = Date(timeIntervalSince1970: observedAt)
-                        return timestamp >= bucket.start && timestamp < bucket.end
-                    }
-                    // Fallback: use lastUpdated if no observedAt
-                    let timestamp = message.lastUpdated
-                    return timestamp >= bucket.start && timestamp < bucket.end
-                }.count
-            }
-            
-            // For aircraft: Count how many were last seen in this time bucket
-            var aircraftCount = 0
-            if detectionMode == .aircraft || detectionMode == .both {
-                aircraftCount = cotViewModel.aircraftTracks.filter { track in
-                    let timestamp = track.lastSeen
-                    return timestamp >= bucket.start && timestamp < bucket.end
-                }.count
-            }
-            
-            return TimelineDataPoint(
-                timestamp: bucket.end, // Use bucket end time for x-axis
-                droneCount: droneCount,
-                aircraftCount: aircraftCount
+            TimelineDataPoint(
+                timestamp: min(bucket.end, now),
+                droneCount: detectionMode == .aircraft ? 0 : DetectionActivity.shared.tally(.drone, from: bucket.start, to: bucket.end).count,
+                aircraftCount: detectionMode == .drones ? 0 : DetectionActivity.shared.tally(.aircraft, from: bucket.start, to: bucket.end).count
             )
         }
     }
-    
-    // Signal strength/altitude trend data - computed from current detections
-    // Time range matches the timeline chart
+
     private var signalTrendData: [SignalTrendPoint] {
         let now = Date()
-        let timeWindow = selectedTimeRange.timeInterval
-        let bucketCount = selectedTimeRange.bucketCount
-        let bucketDuration = timeWindow / Double(bucketCount)
-        
-        // Create time buckets going back 6 minutes
-        let buckets: [(start: Date, end: Date)] = (0..<bucketCount).map { i in
-            let start = now.addingTimeInterval(-timeWindow + Double(i) * bucketDuration)
-            let end = now.addingTimeInterval(-timeWindow + Double(i + 1) * bucketDuration)
-            return (start, end)
-        }
-        
+        let buckets = buckets
         let raw: [Double?] = buckets.map { bucket in
-            var avgRSSI: Double? = nil
-            
-            // For drones, calculate average RSSI
-            if detectionMode == .drones || detectionMode == .both {
-                let droneRSSI = cotViewModel.parsedMessages.compactMap { message -> Double? in
-                    // Use observedAt timestamp
-                    let timestamp: Date
-                    if let observedAt = message.observedAt {
-                        timestamp = Date(timeIntervalSince1970: observedAt)
-                    } else {
-                        timestamp = message.lastUpdated
-                    }
-                    
-                    guard timestamp >= bucket.start && timestamp < bucket.end else { return nil }
-                    
-                    // Use normalized RSSI which handles both standard and FPV signal values
-                    guard let rssi = message.normalizedRSSI else {
-                        return nil
-                    }
-                    return rssi
-                }
-                
-                if !droneRSSI.isEmpty {
-                    avgRSSI = droneRSSI.reduce(0, +) / Double(droneRSSI.count)
-                }
-            }
-            
-            // For aircraft, also calculate average RSSI (not altitude)
-            if detectionMode == .aircraft || detectionMode == .both {
-                let aircraftRSSI = cotViewModel.aircraftTracks.compactMap { track -> Double? in
-                    let timestamp = track.lastSeen
-                    guard timestamp >= bucket.start && timestamp < bucket.end else { return nil }
-                    guard let rssi = track.rssi else { return nil }
-                    return rssi
-                }
-                
-                if !aircraftRSSI.isEmpty {
-                    let aircraftAvg = aircraftRSSI.reduce(0, +) / Double(aircraftRSSI.count)
-
-                    // If we have both drones and aircraft, average them together
-                    if detectionMode == .both, let droneAvg = avgRSSI {
-                        avgRSSI = (droneAvg + aircraftAvg) / 2.0
-                    } else {
-                        avgRSSI = aircraftAvg
-                    }
-                }
-            }
-
-            return avgRSSI
+            let drone = detectionMode == .aircraft ? nil : DetectionActivity.shared.tally(.drone, from: bucket.start, to: bucket.end).averageRSSI
+            let aircraft = detectionMode == .drones ? nil : DetectionActivity.shared.tally(.aircraft, from: bucket.start, to: bucket.end).averageRSSI
+            if let drone, let aircraft { return (drone + aircraft) / 2 }
+            return drone ?? aircraft
         }
-
         let levelled = SeriesSmoother.level(raw)
 
         return buckets.indices.map { i in
             SignalTrendPoint(
-                timestamp: buckets[i].end,
+                timestamp: min(buckets[i].end, now),
                 averageRSSI: levelled[i],
                 averageAltitude: 0.0
             )
@@ -324,8 +241,19 @@ struct DetectionsStatsView: View {
                 .foregroundColor(.secondary)
             
             // Show RSSI trend for all modes (drones, aircraft, and both)
-            Chart(signalTrendData) { point in
+            let points = signalTrendData
+            let isSinglePoint = points.filter { $0.averageRSSI != nil }.count == 1
+            Chart(points) { point in
                 if let rssi = point.averageRSSI {
+                    if isSinglePoint {
+                        PointMark(
+                            x: .value("Time", point.timestamp),
+                            y: .value("Avg RSSI", rssi)
+                        )
+                        .symbolSize(24)
+                        .foregroundStyle(.green)
+                    }
+
                     // Main signal line with gradient
                     LineMark(
                         x: .value("Time", point.timestamp),
@@ -371,6 +299,7 @@ struct DetectionsStatsView: View {
                     .foregroundStyle(.yellow.opacity(0.3))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
             }
+            .chartXScale(domain: chartDomain)
             .chartYScale(domain: -128...(-20))
             .chartYAxisLabel("RSSI (dBm)", alignment: .leading)
             .chartXAxis {
@@ -405,7 +334,8 @@ struct DetectionsStatsView: View {
                 if detectionMode == .drones || detectionMode == .both {
                     LineMark(
                         x: .value("Time", point.timestamp),
-                        y: .value("Drones", point.droneCount)
+                        y: .value("Count", point.droneCount),
+                        series: .value("Kind", "Drones")
                     )
                     .foregroundStyle(
                         .linearGradient(
@@ -419,7 +349,9 @@ struct DetectionsStatsView: View {
                     
                     AreaMark(
                         x: .value("Time", point.timestamp),
-                        y: .value("Drones", point.droneCount)
+                        y: .value("Count", point.droneCount),
+                        series: .value("Kind", "Drones"),
+                        stacking: .unstacked
                     )
                     .foregroundStyle(
                         .linearGradient(
@@ -434,7 +366,8 @@ struct DetectionsStatsView: View {
                 if detectionMode == .aircraft || detectionMode == .both {
                     LineMark(
                         x: .value("Time", point.timestamp),
-                        y: .value("Aircraft", point.aircraftCount)
+                        y: .value("Count", point.aircraftCount),
+                        series: .value("Kind", "Aircraft")
                     )
                     .foregroundStyle(
                         .linearGradient(
@@ -448,7 +381,9 @@ struct DetectionsStatsView: View {
                     
                     AreaMark(
                         x: .value("Time", point.timestamp),
-                        y: .value("Aircraft", point.aircraftCount)
+                        y: .value("Count", point.aircraftCount),
+                        series: .value("Kind", "Aircraft"),
+                        stacking: .unstacked
                     )
                     .foregroundStyle(
                         .linearGradient(
@@ -461,6 +396,7 @@ struct DetectionsStatsView: View {
                 }
             }
             .frame(height: 80)
+            .chartXScale(domain: chartDomain)
             .chartXAxis {
                 AxisMarks(values: axisMarkValues) { value in
                     AxisValueLabel(format: dateFormat)

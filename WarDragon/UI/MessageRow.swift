@@ -138,6 +138,7 @@ struct MessageRow: View, Equatable {
     let message: CoTViewModel.CoTMessage
     let cotViewModel: CoTViewModel
     let isCompact: Bool
+    let onOpenDetails: (() -> Void)?
     @State private var droneEncounter: StoredDroneEncounter? = nil
     @State private var droneSignature: DroneSignature? = nil
     @State private var activeSheet: SheetType?
@@ -165,10 +166,11 @@ struct MessageRow: View, Equatable {
         lhs.message.speed == rhs.message.speed
     }
     
-    init(message: CoTViewModel.CoTMessage, cotViewModel: CoTViewModel, isCompact: Bool = false) {
+    init(message: CoTViewModel.CoTMessage, cotViewModel: CoTViewModel, isCompact: Bool = false, onOpenDetails: (() -> Void)? = nil) {
         self.message = message
         self.cotViewModel = cotViewModel
         self.isCompact = isCompact
+        self.onOpenDetails = onOpenDetails
     }
     
     enum SheetType: Identifiable {
@@ -1098,7 +1100,11 @@ struct MessageRow: View, Equatable {
     
     private var compactView: some View {
         Button(action: {
-            activeSheet = .detailView
+            if let onOpenDetails {
+                onOpenDetails()
+            } else {
+                activeSheet = .detailView
+            }
         }) {
             HStack(spacing: 12) {
                 Circle()

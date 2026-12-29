@@ -46,7 +46,7 @@ struct TAKServerSettingsView: View {
                     HStack {
                         Text("Streaming Port")
                         Spacer()
-                        TextField("Port", value: $settings.takPort, format: .number)
+                        TextField("Port", value: $settings.takPort, format: .number.grouping(.never))
                             .keyboardType(.numberPad)
                             .multilineTextAlignment(.trailing)
                             .frame(width: 80)
@@ -249,7 +249,7 @@ struct TAKServerSettingsView: View {
                 } header: {
                     Text("Connection Test")
                 } footer: {
-                    Text("Tests connection to the COT data streaming port (\(settings.takPort)). Enrollment uses a different port (8446).")
+                    Text("Tests connection to the COT data streaming port (\(String(settings.takPort))). Enrollment uses a different port (8446).")
                 }
                 
                 Section {
