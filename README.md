@@ -120,298 +120,49 @@ Works with the WarDragon Pro out of the box
 
 ## App Guide
 
-The numbers on each screenshot match the list next to it. The drones and aircraft in the screenshots are sample data.
-
 ### Connection
 
-The app receives detections only while the switch under **Settings** → **Connection** says **Active**.
+Set this up first, under **Settings** → **Connection**. In **Multicast** mode the app listens for the messages DragonSync sends to your whole network. In **Direct ZMQ** mode it connects to the kit itself.
 
-<table>
-<tr>
-<td width="45%"><img src="docs/images/connection.jpg" width="100%" alt="Connection settings with four numbered controls"></td>
-<td>
+<img src="docs/images/connection.png" width="700" alt="Connection settings: Mode is your network or straight to the kit, the address is the kit's address in Direct ZMQ mode, and Active must be off to change them">
 
-1. The status line shows **Connected**, **Listening...** or **Disconnected**.
-2. **Mode** sets how the app receives data. **Multicast** listens for the messages DragonSync sends to your whole network. **Direct ZMQ** connects to the kit itself.
-3. The host is your kit's address in **Direct ZMQ** mode. In **Multicast** mode it is the multicast address, which is `239.2.3.1` by default. The clock button lists hosts you used before.
-4. The switch starts and stops listening. Turn it off before you change the mode or the host.
+### Drone List
 
-</td>
-</tr>
-<tr>
-<td width="45%"><img src="docs/images/preferences.jpg" width="100%" alt="Preferences settings with three numbered switches"></td>
-<td>
+The dot next to each drone shows its signal strength.
 
-1. **Auto Spoof Detection** checks each drone for signs that its position is faked.
-2. **Keep Screen On** stops the phone from locking itself while the app is open.
-3. **Persist Drone Detections** keeps drones in the list until you clear them. When it is off, a drone leaves the list after 60 seconds without a message.
+<img src="docs/images/drones.png" width="820" alt="Drone list: a green dot is above -60 dBm, yellow is -60 to -80 dBm or silent for 30 seconds, red is below -80 dBm, gray is no message for 2 minutes. Swipe left for Stop and Delete">
 
-</td>
-</tr>
-</table>
+A stopped drone stays ignored after a restart. To track it again, open it in **History** and tap **…** → **Resume Tracking**.
 
-### Dashboard
-
-<table>
-<tr>
-<td width="45%"><img src="docs/images/dashboard-top.jpg" width="100%" alt="Top of the Dashboard tab with three numbered cards"></td>
-<td>
-
-1. **SYSTEM STATUS** shows the kit's processor load, memory and temperature. It says **OFFLINE** when no status message has arrived for 5 minutes.
-2. **ACTIVE DRONES** counts the drones in the list. It also counts how many look spoofed, how many are nearby (stronger than -70 dBm) and how many are FPV video signals.
-3. **ADS-B AIRCRAFT** counts the aircraft and lists some of them.
-
-</td>
-</tr>
-<tr>
-<td width="45%"><img src="docs/images/dashboard-bottom.jpg" width="100%" alt="Bottom of the Dashboard tab with two numbered cards"></td>
-<td>
-
-4. **SDR STATUS** shows the temperatures of the ANTSDR radio in the kit.
-5. **WARNINGS** lists high processor load, memory and temperatures, nearby drones, spoofed signals and low-flying aircraft.
-
-</td>
-</tr>
-</table>
-
-### Detections
-
-<table>
-<tr>
-<td width="45%"><img src="docs/images/detections.jpg" width="100%" alt="Detections tab with seven numbered controls"></td>
-<td>
-
-1. The map button opens the full map.
-2. The **…** menu holds **Clear Drones**, **Stop Drone Tracking** and **Delete All History**. The first two empty the list and keep the history. A drone that is still sending comes back.
-3. **Drones**, **Aircraft** and **Both** choose what the tab shows. They appear when the app has at least one of each.
-4. **TIME RANGE** sets the period the two charts cover, from 6 minutes to 24 hours. The charts begin when you start the app.
-5. **OVERVIEW** counts the current detections.
-6. The first four buttons show or hide drones, flight paths, pilots and home points on the small map. The last one centers the map.
-7. **Tap to view full map** opens the full map.
-
-</td>
-</tr>
-<tr>
-<td width="45%"><img src="docs/images/drone-row.jpg" width="100%" alt="A drone in the list with its status dot and row numbered"><br><br><img src="docs/images/drone-swipe.jpg" width="100%" alt="A drone row swiped to the left with Stop and Delete numbered"></td>
-<td>
-
-Scroll down to see the list of drones.
-
-1. The dot shows the signal strength. It is green above -60 dBm, yellow above -80 dBm and red below that. After 30 seconds without a message it turns yellow, and after 2 minutes it turns gray.
-2. Tap the row to open the drone's details. Press and hold it for **Stop Tracking** and **Delete from History**.
-3. Swipe the row to the left and tap **Stop** to ignore the drone. The app keeps its history but drops every new message from it, even after a restart. To undo this, open the drone in **History** and choose **…** → **Resume Tracking**.
-4. **Delete** asks you to confirm, then removes the drone and its history. A full swipe does the same. A drone that is still sending comes back as a new detection.
-
-</td>
-</tr>
-</table>
-
-### Full Map
-
-<table>
-<tr>
-<td width="45%"><img src="docs/images/map.jpg" width="100%" alt="Full map with four numbered controls"></td>
-<td>
-
-1. **Drones**, **Paths**, **Pilot** and **Home** show or hide each kind of marker.
-2. **Map** switches between **Standard**, **Hybrid** and **Satellite**.
-3. **Fit** zooms the map to show every target.
-4. The counter shows how many targets there are. Tap it to close the map.
-
-</td>
-</tr>
-</table>
-
-### Drone Details
-
-<table>
-<tr>
-<td width="45%"><img src="docs/images/drone-details.jpg" width="100%" alt="Drone details with five numbered parts"></td>
-<td>
-
-1. The map button changes the map style.
-2. **Drone Only** hides the pilot and takeoff markers. **Show All** brings them back.
-3. **Hide Path** hides the flight path.
-4. **FAA Lookup** looks up the drone in the FAA's public database. It needs an internet connection.
-5. **Location Details** changes as messages arrive. Scroll down for path statistics, signal information and the raw message.
-
-</td>
-</tr>
-</table>
+<img src="docs/images/resume.png" width="540" alt="The History menu with Resume Tracking highlighted">
 
 ### Status
 
 <table>
 <tr>
-<td width="45%"><img src="docs/images/status.jpg" width="100%" alt="Status tab with three numbered parts"></td>
+<td width="45%"><img src="docs/images/status.png" width="100%" alt="Status tab in dark mode with green, yellow, orange and red readings"></td>
 <td>
 
-1. **SYSTEM CONNECTION** shows whether the kit is sending status messages and when the last one arrived.
-2. The card shows the kit's name, uptime, temperatures, memory and disk. Scroll down for its location.
-3. The trash button clears the status messages.
+| Reading | Yellow from | Red from |
+|---|---|---|
+| CPU | 60% | 80% |
+| TEMP, PLUTO, ZYNQ | 60°C | 75°C |
+| MEMORY | 70% | 85% |
+| DISK | 70% (orange) | 80% |
+
+**PLUTO** and **ZYNQ** are the temperatures of the ANTSDR radio. The kit shows **OFFLINE** after 5 minutes without a status message.
 
 </td>
 </tr>
 </table>
 
-### History
+### Settings
 
-<table>
-<tr>
-<td width="45%"><img src="docs/images/history.jpg" width="100%" alt="History tab with four numbered controls"></td>
-<td>
-
-1. The filter button sorts the list by **Last Seen**, **First Seen**, **Max Altitude** or **Max Speed**. It also holds **Delete All**.
-2. The share button exports the history as a CSV file, which opens in a spreadsheet.
-3. **Aircraft History** shows the aircraft the app has tracked.
-4. Tap a drone to open it. Swipe it to the left to delete it.
-
-</td>
-</tr>
-<tr>
-<td width="45%"><img src="docs/images/encounter.jpg" width="100%" alt="Encounter Details with four numbered controls"></td>
-<td>
-
-1. **FAA** looks up the drone in the FAA's public database.
-2. The shield shows whether you marked the drone as **Trusted**, **Unknown** or **Untrusted**.
-3. The pencil opens the editor, where you name the drone and choose its trust status.
-4. The **…** button opens the menu in the next screenshot.
-
-</td>
-</tr>
-<tr>
-<td width="45%"><img src="docs/images/encounter-menu.jpg" width="100%" alt="Menu of Encounter Details with three numbered entries"></td>
-<td>
-
-5. **Replay Flight** plays the recorded flight on a map.
-6. **Export KML** saves the flight as a file for Google Earth.
-7. **Delete** removes this drone's history.
-
-</td>
-</tr>
-</table>
-
-### Alerts
-
-<table>
-<tr>
-<td width="45%"><img src="docs/images/notifications.jpg" width="100%" alt="Notification settings with two numbered controls"></td>
-<td>
-
-1. **Enable Push Notifications** turns on alerts for drones.
-2. **Notification Settings** adds alerts about the kit itself. You choose how often they arrive, or pick **Threshold Alerts Only**.
-
-</td>
-</tr>
-<tr>
-<td width="45%"><img src="docs/images/warnings.jpg" width="100%" alt="System Warnings with its limits, numbered"><br><br><img src="docs/images/proximity.jpg" width="100%" alt="Proximity Warnings and RSSI Threshold, numbered"></td>
-<td>
-
-3. **System Warnings** sets the limits for the kit's processor load, memory and temperatures.
-4. **Proximity Warnings** alerts you when a drone is close and its signal is getting stronger. You get at most one alert per drone every 10 minutes.
-5. **RSSI Threshold** sets how strong the signal must be before a drone counts as close. A value closer to 0 means a stronger signal.
-
-</td>
-</tr>
-</table>
-
-### Storage and Diagnostics
-
-<table>
-<tr>
-<td width="45%"><img src="docs/images/storage.jpg" width="100%" alt="Storage settings with two numbered controls"></td>
-<td>
-
-1. **Keep Every Point** stores every position the app receives. When you turn it off, you set a limit per drone, and the app permanently deletes the oldest points above it.
-2. **Database Management** exports your drones to a backup file, restores a backup and deletes all data.
-
-</td>
-</tr>
-<tr>
-<td width="45%"><img src="docs/images/diagnostics.jpg" width="100%" alt="Performance settings with three numbered controls"></td>
-<td>
-
-1. **Rate Limiting** limits how often the app sends detections to MQTT, TAK and webhooks. The app still shows and stores every detection.
-2. **Background Diagnostics Logging** records what the app does while it is in the background.
-3. **Background Diagnostics** shows that record. Open it if detection stopped while the phone was locked.
-
-</td>
-</tr>
-</table>
-
-### Data Connections
-
-<table>
-<tr>
-<td width="45%"><img src="docs/images/connections.jpg" width="100%" alt="Output and Input settings with five numbered pages"></td>
-<td>
-
-The first three pages send detections out. The last two bring aircraft in. A green check mark means the page is turned on.
-
-1. **TAK Server** sends drones to ATAK, WinTAK and iTAK.
-2. **MQTT Broker** sends drones to an MQTT server, such as the one Home Assistant uses.
-3. **Lattice DAS** sends drones to the Lattice platform.
-4. **ADS-B Aircraft** reads aircraft from your own receiver.
-5. **OpenSky Network** gets nearby aircraft over the internet, so you need no receiver.
-
-</td>
-</tr>
-<tr>
-<td width="45%"><img src="docs/images/tak.jpg" width="100%" alt="TAK Server page with four numbered controls"></td>
-<td>
-
-1. Turn on **Enable TAK Server**.
-2. Enter the address of your TAK server.
-3. Choose the **Protocol**, then enter the port your server uses for it.
-4. **TLS** also needs a certificate. Enter your username and password under **Certificate Enrollment**, or import a P12 file.
-
-</td>
-</tr>
-<tr>
-<td width="45%"><img src="docs/images/mqtt.jpg" width="100%" alt="MQTT page with four numbered controls"></td>
-<td>
-
-1. Turn on **Enable MQTT**.
-2. Enter the address and port of your MQTT server. Turn on **Use TLS/SSL** if the server requires it.
-3. Enter a username and password if the server asks for them.
-4. The base topic is the first part of every topic the app publishes to. Scroll down for **Home Assistant Discovery** and **Test Connection**.
-
-</td>
-</tr>
-<tr>
-<td width="45%"><img src="docs/images/lattice.jpg" width="100%" alt="Lattice DAS page with four numbered controls"></td>
-<td>
-
-1. Turn on **Enable Lattice Integration**.
-2. Choose **Sandbox** for testing or **Production** for live use.
-3. Paste your API token.
-4. Enter your organization ID and site ID, then tap **Save Configuration** at the bottom of the page.
-
-</td>
-</tr>
-<tr>
-<td width="45%"><img src="docs/images/adsb.jpg" width="100%" alt="ADS-B Tracking page with four numbered controls"></td>
-<td>
-
-1. Turn on **Enable ADS-B Tracking**.
-2. Enter the address of the computer that runs readsb, tar1090 or dump1090.
-3. Enter the path to its aircraft file. The path must end in `.json`.
-4. **Poll Interval** sets how often the app asks for aircraft. Scroll down for filters and **Test Connection**.
-
-</td>
-</tr>
-<tr>
-<td width="45%"><img src="docs/images/webhooks.jpg" width="100%" alt="Webhooks page with two numbered parts"></td>
-<td>
-
-Webhooks have their own switch, **Enable Webhooks**, in **Settings**. The **Webhook Services** row appears when it is on.
-
-1. **Enable Webhooks** turns all webhooks on or off.
-2. **Event Types** chooses what is sent. Scroll down and tap **Add Webhook Service** to add Discord, Matrix, IFTTT, MQTT or your own address.
-
-</td>
-</tr>
-</table>
+- **RSSI Threshold** sets how strong a signal must be before **Proximity Warnings** alerts you. A value nearer to 0 means the drone must be closer.
+- **Keep Every Point** stores every position. If you turn it off, the app permanently deletes a drone's oldest points once it passes your limit.
+- **Rate Limiting** only slows what the app sends to MQTT, TAK and webhooks. It never hides a detection.
+- **OpenSky Network** shows nearby aircraft over the internet, without a receiver.
+- **TAK Server**, **MQTT Broker**, **Lattice DAS** and **ADS-B Aircraft** each show a **Setup Guide** at the bottom of the page once you turn them on.
 
 ---
 
