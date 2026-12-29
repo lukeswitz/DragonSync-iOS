@@ -191,7 +191,7 @@ struct StatusConnectionHeaderView: View {
             return (0, .red)
         }
         
-        let timeSinceLastMessage = clockTick.timeIntervalSince(lastReceived)
+        let timeSinceLastMessage = max(0, clockTick.timeIntervalSince(lastReceived))
         
         switch timeSinceLastMessage {
         case 0..<90:        // Less than 1.5 minutes - excellent

@@ -638,7 +638,7 @@ struct MessageRow: View, Equatable {
                         .fontWeight(.bold)
                         .foregroundColor(rssiColor(Double(source.rssi)))
                     Spacer()
-                    Text(source.timestamp.formatted(.relative(presentation: .numeric)))
+                    Text(min(source.timestamp, Date(timeIntervalSinceNow: -1)).formatted(.relative(presentation: .numeric)))
                         .font(.appCaption)
                         .foregroundColor(.secondary)
                 }
@@ -1187,7 +1187,7 @@ struct MessageRow: View, Equatable {
                         .foregroundColor((currentEncounter?.trustStatus ?? .unknown).color)
                         .font(.system(size: 16))
                     
-                    Text(message.lastUpdated.formatted(.relative(presentation: .numeric)))
+                    Text(min(message.lastUpdated, Date(timeIntervalSinceNow: -1)).formatted(.relative(presentation: .numeric)))
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundColor(.secondary)
                 }
